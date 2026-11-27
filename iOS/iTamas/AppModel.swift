@@ -2293,6 +2293,11 @@ final class AppModel: ObservableObject {
         // from device/call state immediately, without waiting for network I/O.
         refreshVoBLELiveActivity()
         publishWidgetSnapshot()
+        let startPolicy = ConnectionModeRuntimePolicy(mode: ConnectionModePreference.selected())
+        if startPolicy.startsBluetooth && !BridgeUserConnection.paused {
+            vobleHub.setApplicationIsBackground(!sceneIsActive)
+            vobleHub.start()
+        }
         restartPolling()
     }
 
