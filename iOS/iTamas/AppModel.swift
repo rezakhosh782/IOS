@@ -2056,7 +2056,7 @@ final class AppModel: ObservableObject {
                 self.objectWillChange.send()
                 self.refreshVoBLELiveActivity()
                 self.publishWidgetSnapshot()
-                self.evaluateAndroidBatteryAlert(info?.battery)
+                self.evaluateAndroidBatteryAlert(information?.battery)
             }
             .store(in: &cancellables)
         bundle.audio.objectWillChange
