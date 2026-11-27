@@ -1579,7 +1579,11 @@ struct MessagesView: View {
                                         Text(contacts.displayName(for: conversation.sender)).font(.caption).lineLimit(1)
                                     }.padding(.vertical, 8)
                                 }.buttonStyle(.plain)
-                                .contextMenu { Button(L10n.t("Unpin"), systemImage: "pin.slash") { withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) { state.togglePin(conversation.sender) } } }
+                                .contextMenu {
+                                    conversationContextMenuItems(for: conversation)
+                                } preview: {
+                                    SMSConversationPreviewView(messages: conversation.messages, locale: presentationLocale)
+                                }
                             }
                         }.listRowSeparator(.hidden).listRowBackground(Color.clear)
                     }
@@ -1640,22 +1644,9 @@ struct MessagesView: View {
                             .tint(.indigo)
                         }
                         .contextMenu {
-                            Button {
-                                state.togglePin(conversation.sender)
-                            } label: {
-                                Label(L10n.t(state.pinnedSenders.contains(SMSConversationPresentation.conversationKey(conversation.sender))
-                                    ? "Unpin" : "Pin"), systemImage: "pin.fill")
-                            }
-                            Button {
-                                model.markMessagesUnread(conversation.messages)
-                            } label: {
-                                Label(L10n.t("Mark as Unread"), systemImage: "envelope.badge")
-                            }
-                            Button(role: .destructive) {
-                                state.requestDelete(Set(conversation.messages.map(\.id)))
-                            } label: {
-                                Label(L10n.t("Delete"), systemImage: "trash")
-                            }
+                            conversationContextMenuItems(for: conversation)
+                        } preview: {
+                            SMSConversationPreviewView(messages: conversation.messages, locale: presentationLocale)
                         }
                     }
                 }
@@ -1720,6 +1711,55 @@ struct MessagesView: View {
             } message: {
                 Text(L10n.t("Delete only the selected record on this iPhone, not Android SMS. Newly received text messages are unaffected."))
             }
+        }
+    }
+
+    @ViewBuilder
+    private func conversationContextMenuItems(for conversation: (sender: String, messages: [SMSMessage])) -> some View {
+        let isPinned = state.pinnedSenders.contains(SMSConversationPresentation.conversationKey(conversation.sender))
+        let hasUnread = conversation.messages.contains { model.unreadMessageIDs.contains($0.id) }
+        let isMuted = ThreadAlerts.muted(conversation.sender)
+
+        Button {
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
+                state.togglePin(conversation.sender)
+            }
+        } label: {
+            Label(
+                L10n.t(isPinned ? "Unpin" : "Pin"),
+                systemImage: isPinned ? "pin.slash" : "pin"
+            )
+        }
+
+        Button {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                if hasUnread { model.markMessagesRead(conversation.messages) }
+                else { model.markMessagesUnread(conversation.messages) }
+            }
+        } label: {
+            Label(
+                L10n.t(hasUnread ? "Mark as Read" : "Mark as Unread"),
+                systemImage: hasUnread ? "message" : "message.badge"
+            )
+        }
+
+        Button {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                ThreadAlerts.toggle(conversation.sender)
+            }
+        } label: {
+            Label(
+                isMuted
+                    ? dashboardText("Show Alerts", "فعال کردن اعلان‌ها")
+                    : dashboardText("Hide Alerts", "بی‌صدا کردن اعلان‌ها"),
+                systemImage: isMuted ? "bell" : "bell.slash"
+            )
+        }
+
+        Button(role: .destructive) {
+            state.requestDelete(Set(conversation.messages.map(\.id)))
+        } label: {
+            Label(L10n.t("Delete"), systemImage: "trash")
         }
     }
 
@@ -1790,6 +1830,118 @@ struct MessagesView: View {
             }
             .frame(minHeight: 94)
         }
+    }
+}
+
+private struct SMSConversationPreviewView: View {
+    let messages: [SMSMessage]
+    let locale: Locale
+
+    private var recentMessages: [SMSMessage] {
+        Array(messages.suffix(12))
+    }
+
+    var body: some View {
+        let items = recentMessages
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            VStack(spacing: 6) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, message in
+                    let previous = index > 0 ? items[index - 1] : nil
+                    let next = index + 1 < items.count ? items[index + 1] : nil
+                    let showTimestamp = previous == nil
+                        || message.timestamp.timeIntervalSince(previous!.timestamp) >= 1800
+                        || !Calendar.current.isDate(message.timestamp, inSameDayAs: previous!.timestamp)
+                    let showsTail = next == nil
+                        || next!.isOutgoing != message.isOutgoing
+                        || next!.timestamp.timeIntervalSince(message.timestamp) >= 300
+
+                    if showTimestamp {
+                        Text(previewTimestamp(message.timestamp))
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, index == 0 ? 4 : 10)
+                            .padding(.bottom, 2)
+                    }
+
+                    HStack(alignment: .bottom, spacing: 0) {
+                        if message.isOutgoing { Spacer(minLength: 48) }
+                        Text(message.content)
+                            .font(.body)
+                            .foregroundStyle(message.isOutgoing ? Color.white : Color.primary)
+                            .multilineTextAlignment(.leading)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .background(
+                                SMSPreviewBubbleShape(outgoing: message.isOutgoing, showsTail: showsTail)
+                                    .fill(message.isOutgoing
+                                          ? Color(red: 0.17, green: 0.81, blue: 0.36)
+                                          : Color(uiColor: .secondarySystemFill))
+                            )
+                        if !message.isOutgoing { Spacer(minLength: 48) }
+                    }
+                    .padding(.bottom, showsTail ? 4 : 0)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+        }
+        .frame(
+            width: max(300, UIScreen.main.bounds.width - 32),
+            height: min(500, UIScreen.main.bounds.height * 0.56),
+            alignment: .bottom
+        )
+        .background(Color(uiColor: .systemBackground))
+        .clipped()
+        .environment(\.layoutDirection, .leftToRight)
+    }
+
+    private func previewTimestamp(_ date: Date) -> String {
+        let cal = Calendar.current
+        let time = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale))
+        if cal.isDateInToday(date) {
+            return dashboardText("Today \(time)", "امروز \(time)")
+        }
+        if cal.isDateInYesterday(date) {
+            return dashboardText("Yesterday \(time)", "دیروز \(time)")
+        }
+        let day = date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale))
+        return "\(day) \(time)"
+    }
+}
+
+private struct SMSPreviewBubbleShape: Shape {
+    let outgoing: Bool
+    let showsTail: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let inset: CGFloat = showsTail ? 5 : 0
+        let bodyRect = CGRect(
+            x: outgoing ? rect.minX : rect.minX + inset,
+            y: rect.minY,
+            width: max(20, rect.width - inset),
+            height: rect.height
+        )
+        let uiPath = UIBezierPath(roundedRect: bodyRect, cornerRadius: 18)
+        if showsTail {
+            let tail = UIBezierPath()
+            if outgoing {
+                tail.move(to: CGPoint(x: bodyRect.maxX - 10, y: bodyRect.maxY - 14))
+                tail.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.maxY),
+                                  controlPoint: CGPoint(x: bodyRect.maxX - 1, y: bodyRect.maxY - 2))
+                tail.addQuadCurve(to: CGPoint(x: bodyRect.maxX - 16, y: bodyRect.maxY - 4),
+                                  controlPoint: CGPoint(x: bodyRect.maxX - 8, y: bodyRect.maxY))
+            } else {
+                tail.move(to: CGPoint(x: bodyRect.minX + 10, y: bodyRect.maxY - 14))
+                tail.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY),
+                                  controlPoint: CGPoint(x: bodyRect.minX + 1, y: bodyRect.maxY - 2))
+                tail.addQuadCurve(to: CGPoint(x: bodyRect.minX + 16, y: bodyRect.maxY - 4),
+                                  controlPoint: CGPoint(x: bodyRect.minX + 8, y: bodyRect.maxY))
+            }
+            tail.close()
+            uiPath.append(outgoing ? tail : tail.reversing())
+        }
+        return Path(uiPath.cgPath)
     }
 }
 
@@ -3015,7 +3167,7 @@ private struct MessageContactProfile: View {
                         InitialAvatar(
                             name: displayName,
                             photoData: knownContact?.photoData,
-                            fallbackContent: knownContact == nil ? .silhouette : .initial(initials),
+                            fallbackContent: knownContact == nil ? .person : .initial(initials),
                             size: isDark ? 116 : 104
                         )
                         Text(displayName)
@@ -3204,6 +3356,37 @@ private struct MessageContactProfile: View {
             )
     }
 }
+
+private final class ContactCardCoordinator: NSObject, CNContactViewControllerDelegate {
+    let onDone: () -> Void
+    init(onDone: @escaping () -> Void) { self.onDone = onDone }
+    func contactViewController(_ viewController: CNContactViewController, didCompleteWith contact: CNContact?) {
+        onDone()
+    }
+}
+
+private struct NewContactCard: UIViewControllerRepresentable {
+    let number: String
+    var onDone: () -> Void = {}
+    func makeCoordinator() -> ContactCardCoordinator { ContactCardCoordinator(onDone: onDone) }
+    func makeUIViewController(context: Context) -> UINavigationController {
+        let contact: CNContact?
+        if number.isEmpty {
+            contact = nil
+        } else {
+            let mutable = CNMutableContact()
+            mutable.phoneNumbers = [CNLabeledValue(label: CNLabelPhoneNumberMobile,
+                                                   value: CNPhoneNumber(stringValue: number))]
+            contact = mutable
+        }
+        let card = CNContactViewController(forNewContact: contact)
+        card.contactStore = CNContactStore()
+        card.delegate = context.coordinator
+        return UINavigationController(rootViewController: card)
+    }
+    func updateUIViewController(_ controller: UINavigationController, context: Context) { }
+}
+
 
 private struct EditableContactCard: UIViewControllerRepresentable {
     let contact: CNContact
