@@ -1,0 +1,33 @@
+Latest source update: 2026-11-18
+
+Call log review:
+- Direct ADB succeeds as uid=2000 and VoBLE call control reaches the active state.
+- PCM never completes READY. PSTN capture and legacy capture both fail at verify_capture with capture_not_recording; both byte counters remain zero.
+- The iPhone EOFException / PCM handshake incomplete follows from PCM startup failing before READY.
+- The log reports sdk=35 but no phone manufacturer or model.
+
+Audio endpoint changes:
+- Production now creates AudioRecord.Builder and AudioTrack.Builder explicitly, attaches iTell-style shell attribution, and applies CALL_REDIRECT_PSTN to both.
+- The iTamas mono PCM16, 8 kHz transport format remains unchanged.
+- The call log and static DEX comparison suggest the prior AudioManager convenience path did not pass an explicit shell context to its internal capture builder.
+
+User build feedback:
+- Gradle compilation failed because the compile SDK does not expose AudioRecord.Builder.setAudioAttributes(AudioAttributes).
+- Updated this call to invoke setAudioAttributes reflectively, matching iTell's use of reflection for hidden builder APIs.
+
+Latest log review (log2[1](8).txt, 2026-11-17):
+- The answered call's PCM profile was `direct_pstn_redirection`. The bridge delivered only 320 bytes with peak 0; the VoBLE media session stopped with 0 downlink and 0 uplink frames.
+- The answered-call media session started at 22:24:09.733 and stopped at 22:24:09.827, before any audio packet reached the iPhone.
+- `remote_owner_lost_hangup` ran at 22:24:21.823, about 12 seconds after PCM stopped. The Telecom disconnect was local, so the 13-second call drop came from coupling PCM release to the owner-loss hangup timer.
+
+Changes in this revision:
+- Releasing a failed PCM owner now restores Android audio policy without scheduling a call hangup. The 12-second hangup guard is now triggered only by explicit authenticated control-peer loss, credential revocation, or gateway teardown.
+- The answered-call capture now tries AirSIM's standard `VOICE_DOWNLINK` route first and uses PSTN redirection only as a pre-READY fallback. The early-media path retains the existing redirection-first behavior.
+- Direct and standard capture now report the observed route/silencing state; VoBLE logs the media-pump failure phase and exception class rather than silently stopping.
+
+Validation:
+- The source changes have not yet been compiled into an APK or run on the target handset.
+- A local Java compile was attempted, but the Gradle wrapper could not download its Gradle 8.9 distribution because network access was unavailable in the build environment.
+- This revision should prevent PCM failure alone from hanging up the carrier call, but the iPhone downlink audio still requires an on-device retest. The new route and pump diagnostics are needed to confirm whether the Daria device's AirSIM capture path supplies non-silent PCM.
+- The earlier compile failure for `AudioRecord.Builder.setAudioAttributes` remains addressed through reflective invocation; this revision has not been rebuilt to validate that correction or the latest changes.
+
