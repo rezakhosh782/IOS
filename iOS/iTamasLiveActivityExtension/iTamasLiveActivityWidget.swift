@@ -116,9 +116,13 @@ struct iTamasLiveActivityWidget: Widget {
         case .active, .incoming, .held:
             EmptyView()
         case .offline:
-            Text(PresentationLocalizer.t("Offline"))
+            Text(PresentationLocalizer.isPersian
+                 ? "آیفون به گوشی اندروید متصل نیست"
+                 : "iPhone is not connected to Android phone")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
     }
 
@@ -727,23 +731,30 @@ struct iTamasLiveActivityWidget: Widget {
         _ state: iTamasCallActivityAttributes.ContentState
     ) -> some View {
         let levels = Array((state.cellularSIMs ?? []).prefix(2).map { $0.level })
-        VStack(alignment: .trailing, spacing: 2) {
-            Image(systemName: "cellularbars", variableValue: Double(min(4, max(0, levels.first.flatMap { $0 } ?? 0))) / 4)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 18, height: 13, alignment: .trailing)
-            if levels.count == 2 {
-                HStack(spacing: 1.5) {
+        let primaryLevel = min(4, max(0, levels.first.flatMap { $0 } ?? 0))
+        let isDual = levels.count >= 2
+        let barHeights: [CGFloat] = isDual ? [3.6, 5.6, 7.8, 10.0] : [4.2, 6.6, 9.2, 11.8]
+        VStack(alignment: .center, spacing: 1.8) {
+            HStack(alignment: .bottom, spacing: 1.8) {
+                ForEach(0..<4, id: \.self) { index in
+                    RoundedRectangle(cornerRadius: 1.1, style: .continuous)
+                        .fill(Color.white.opacity(index < primaryLevel ? 1.0 : 0.28))
+                        .frame(width: 2.6, height: barHeights[index])
+                }
+            }
+            if isDual {
+                let secondaryLevel = min(4, max(0, levels[1] ?? 0))
+                HStack(spacing: 1.8) {
                     ForEach(0..<4, id: \.self) { index in
-                        Circle()
-                            .fill(Color.white.opacity(index < (levels[1] ?? 0) ? 1 : 0.25))
-                            .frame(width: 3, height: 3)
+                        Capsule()
+                            .fill(Color.white.opacity(index < secondaryLevel ? 1.0 : 0.28))
+                            .frame(width: 2.6, height: 2.2)
                     }
                 }
-                .frame(width: 18, height: 3, alignment: .trailing)
             }
         }
-        .frame(width: 18, height: levels.count == 2 ? 18 : 13, alignment: .trailing)
+        .frame(width: 17, height: isDual ? 14 : 13, alignment: .center)
+        .padding(.trailing, 2)
         .fixedSize()
         .environment(\.layoutDirection, .leftToRight)
     }
@@ -977,7 +988,9 @@ struct iTamasLiveActivityWidget: Widget {
         case .cloudStandby:
             return connectionStatusLine(state, compactBluetooth: compactBluetooth) ?? state.phase.title
         case .offline:
-            return state.phase.title
+            return PresentationLocalizer.isPersian
+                ? "آیفون به گوشی اندروید متصل نیست"
+                : "iPhone is not connected to Android phone"
         }
     }
 

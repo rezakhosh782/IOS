@@ -861,8 +861,8 @@ struct RecentsView: View {
                 }
             }
             .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: L10n.t("Search contacts or numbers"))
-            .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: missedOnly)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: groups.map(\.id))
+            .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82), value: missedOnly)
+            .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82), value: groups.map(\.id))
             .toolbar {
                 phoneMorphingToolbarItem(placement: .topBarLeading, id: "recents-edit") {
                     Button { editing.toggle() } label: {
@@ -970,8 +970,16 @@ struct RecentsView: View {
                 pendingDeletion = group.recordIDs
                 confirmingDeletion = true
             } label: {
-                Label(L10n.t("Delete all records"), systemImage: "trash")
+                Label(L10n.t("Delete all records"), systemImage: "trash.fill")
             }
+            Button {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                    notificationPath.append(RecentCallNotificationDestination(CallNotificationTruth.info(group.latest)))
+                }
+            } label: {
+                Label(L10n.t("Call Details"), systemImage: "clock")
+            }
+            .tint(.blue)
         }
     }
     private func recentButtonLabel(_ group: RecentCallGroup) -> some View {
@@ -1042,27 +1050,55 @@ struct RecentsView: View {
         List {
             if let first = records.first {
                 Section {
-                    VStack(spacing: 10) {
+                    VStack(spacing: 14) {
                         InitialAvatar(name: contacts.displayName(for: first.number),
-                            photoData: first.number.flatMap { contacts.contact(for: $0)?.photoData }, size: 136)
-                        Text(contacts.displayName(for: first.number)).font(.largeTitle.weight(.semibold)).multilineTextAlignment(.center)
-                        if let number = first.number { Text(number).font(.body.monospacedDigit()).environment(\.layoutDirection, .leftToRight).textSelection(.enabled) }
+                            photoData: first.number.flatMap { contacts.contact(for: $0)?.photoData }, size: 132)
+                            .overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 1.5))
+                            .shadow(color: .black.opacity(0.22), radius: 14, y: 6)
+                        Text(contacts.displayName(for: first.number))
+                            .font(.system(size: 28, weight: .bold))
+                            .multilineTextAlignment(.center)
+                        if let number = first.number {
+                            HStack(spacing: 6) {
+                                Text(number)
+                                    .font(.subheadline.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .environment(\.layoutDirection, .leftToRight)
+                                    .textSelection(.enabled)
+                                Text("RECENT")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(Color.secondary.opacity(0.22), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            }
+                        }
                         if let info = recentSIMLabel(for: first) {
                             Label(info, systemImage: "simcard")
-                                .font(.subheadline).foregroundStyle(.secondary)
+                                .font(.caption).foregroundStyle(.secondary)
                         }
-                        Text(L10n.t("\(records.count) A call")).font(.subheadline).foregroundStyle(.secondary)
                         if let number = RecentCallDialPolicy.numberToDial(first.number) {
-                            HStack(spacing: 12) {
-                                Button { onCall(number) } label: { quickAction(L10n.t("Call"), "phone.fill") }
+                            HStack(spacing: 16) {
                                 Button { onMessage(number) } label: { quickAction(L10n.t("Messages"), "message.fill") }
+                                Button { onCall(number) } label: { quickAction(L10n.t("Call"), "phone.fill") }
+                                Button {
+                                    if let url = URL(string: "facetime://\(number)") { UIApplication.shared.open(url) }
+                                } label: { quickAction(dashboardText("Video", "تصویری"), "video.fill") }
                                 Button { UIPasteboard.general.string = RecentCallGroup.normalizedNumber(number) ?? number } label: { quickAction(L10n.t("Copy"), "doc.on.doc") }
-                            }.buttonStyle(.borderless)
+                            }
+                            .buttonStyle(.borderless)
+                            .padding(.top, 4)
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(20)
-                    .background(Color.clear)
+                    .padding(.vertical, 18)
+                    .padding(.horizontal, 12)
+                    .background(
+                        LinearGradient(
+                            colors: [Color(red: 0.34, green: 0.31, blue: 0.45).opacity(0.32), Color.clear],
+                            startPoint: .top, endPoint: .bottom
+                        ),
+                        in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    )
                     .listRowInsets(.init())
                     .listRowBackground(Color.clear)
                 }
@@ -1258,11 +1294,11 @@ struct MessagesView: View {
                 } else {
                     if !state.pinnedSenders.isEmpty && state.searchText.isEmpty && !state.editMode.isEditing {
                         let pinned = conversations.filter { state.pinnedSenders.contains(SMSConversationPresentation.conversationKey($0.sender)) }
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: min(3, max(1, pinned.count)))) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: min(3, max(1, pinned.count))), spacing: 16) {
                             ForEach(pinned, id: \.sender) { conversation in
                                 Button { openConversation(conversation.sender) } label: {
-                                    VStack(spacing: 5) {
-                                        InitialAvatar(name: contacts.displayName(for: conversation.sender), photoData: contacts.contact(for: conversation.sender)?.photoData, size: 68)
+                                    VStack(spacing: 7) {
+                                        InitialAvatar(name: contacts.displayName(for: conversation.sender), photoData: contacts.contact(for: conversation.sender)?.photoData, size: 80)
                                             .overlay(alignment: .topTrailing) {
                                                 if let recent = conversation.messages.last, model.unreadMessageIDs.contains(recent.id) {
                                                     Text(recent.content).font(.caption2).lineLimit(2)
@@ -1273,9 +1309,9 @@ struct MessagesView: View {
                                         Text(contacts.displayName(for: conversation.sender)).font(.caption).lineLimit(1)
                                     }.padding(.vertical, 8)
                                 }.buttonStyle(.plain)
-                                .contextMenu { Button(L10n.t("Unpin")) { state.togglePin(conversation.sender) } }
+                                .contextMenu { Button(L10n.t("Unpin"), systemImage: "pin.slash") { withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) { state.togglePin(conversation.sender) } } }
                             }
-                        }.listRowSeparator(.hidden)
+                        }.listRowSeparator(.hidden).listRowBackground(Color.clear)
                     }
                     ForEach(conversations.filter { state.editMode.isEditing || !state.searchText.isEmpty || !state.pinnedSenders.contains(SMSConversationPresentation.conversationKey($0.sender)) }, id: \.sender) { conversation in
                         Group {
@@ -1314,19 +1350,23 @@ struct MessagesView: View {
                         .swipeActions(edge: pinSwipeEdge, allowsFullSwipe: true) {
                             let unread = conversation.messages.contains { model.unreadMessageIDs.contains($0.id) }
                             Button {
-                                if unread { model.markMessagesRead(conversation.messages) }
-                                else { model.markMessagesUnread(conversation.messages) }
-                            } label: { Label(L10n.t(unread ? "Mark as Read" : "Mark as Unread"), systemImage: "message.badge") }
-                            .tint(.red)
+                                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                                    if unread { model.markMessagesRead(conversation.messages) }
+                                    else { model.markMessagesUnread(conversation.messages) }
+                                }
+                            } label: { Label(L10n.t(unread ? "Mark as Read" : "Mark as Unread"), systemImage: "message.badge.filled.fill") }
+                            .tint(.blue)
                         }
                         .swipeActions(edge: deleteSwipeEdge, allowsFullSwipe: true) {
                             Button(role: .destructive) {
                                 state.requestDelete(Set(conversation.messages.map(\.id)))
-                            } label: { Label(L10n.t("Delete a session"), systemImage: "trash") }
+                            } label: { Label(L10n.t("Delete a session"), systemImage: "trash.fill") }
                             Button {
-                                ThreadAlerts.toggle(conversation.sender)
+                                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                                    ThreadAlerts.toggle(conversation.sender)
+                                }
                             } label: { Label(dashboardText("Hide Alerts", "بی‌صدا"), systemImage: "bell.slash.fill") }
-                            .tint(.red)
+                            .tint(.indigo)
                         }
                         .contextMenu {
                             Button {
@@ -1495,12 +1535,15 @@ private struct SMSAccountPicker: View {
                     select: { slot in model.selectSMSSlot(slot.id, for: agentID, recipient: recipient) }) {
                     HStack(spacing: 4) {
                         if glass { Image(systemName: "simcard") }
-                        Text(slots.first(where: { $0.id == model.selectedSMSSlotID(for: agentID, recipient: recipient) })?.label ?? L10n.t("Sending cards"))
+                        Text(slots.first(where: { $0.id == model.selectedSMSSlotID(for: agentID, recipient: recipient) }).map { SIMCustomNameStore.displayName(for: $0) } ?? L10n.t("Sending cards"))
                             .lineLimit(1)
                         if slots.count > 1 { Image(systemName: "chevron.down").font(.caption2.weight(.semibold)) }
                     }
-                    .font(.caption)
-                    .modifier(SMSLineSurface(glass: glass))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
                 }
                 .disabled(slots.count < 2)
                 .accessibilityLabel(L10n.t("Sending the line,\(slots.first(where: { $0.id == model.selectedSMSSlotID(for: agentID, recipient: recipient) })?.label ?? "Android Default SMS Card")"))
@@ -1608,7 +1651,7 @@ struct MessageThreadView: View {
                     .smsComposerGlass()
             }
             HStack(alignment: .bottom, spacing: 4) {
-                TextField(dashboardText("Text message", "پیامک"), text: $reply, axis: .vertical)
+                TextField(dashboardText("Text Message · SMS", "پیامک · SMS"), text: $reply, axis: .vertical)
                 .accessibilityIdentifier("sms.reply")
                 .focused($composerFocused)
                 .textFieldStyle(.plain)
@@ -1633,13 +1676,13 @@ struct MessageThreadView: View {
                 .transition(.scale.combined(with: .opacity))
                 }
             }
-            .animation(.easeOut(duration: 0.18), value: trimmedReply.isEmpty)
+            .animation(.spring(response: 0.28, dampingFraction: 0.78), value: trimmedReply.isEmpty)
             .smsComposerGlass()
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color(uiColor: .systemBackground))
+        .background(Color.clear)
     }
 
     private func sendReply() {
@@ -2294,16 +2337,6 @@ struct ContactsView: View {
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .navigationTitle(L10n.t("Contacts"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingNewContact = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel(dashboardText("Add Contact", "افزودن مخاطب"))
-                }
-            }
             .refreshable { await model.contacts.requestAccessAndLoad() }
             .task { await model.contacts.loadIfAuthorized(force: true) }
             .sheet(isPresented: $showingNewContact, onDismiss: {
@@ -2637,6 +2670,7 @@ private struct ContactDetailView: View {
 private struct MessageContactProfile: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.colorScheme) private var colorScheme
     @State private var appeared = false
     @State private var alertsHidden = false
     @State private var editingCard: CNContact?
@@ -2653,12 +2687,12 @@ private struct MessageContactProfile: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
-            RadialGradient(colors: [.green.opacity(0.48), .green.opacity(0.04), .clear],
-                           center: .init(x: 0.64, y: 0.12), startRadius: 20, endRadius: 330)
+            (colorScheme == .dark ? Color.black : Color(uiColor: .systemBackground)).ignoresSafeArea()
+            RadialGradient(colors: [.green.opacity(colorScheme == .dark ? 0.42 : 0.16), .green.opacity(0.03), .clear],
+                           center: .init(x: 0.68, y: 0.18), startRadius: 20, endRadius: 330)
                 .ignoresSafeArea()
-            RadialGradient(colors: [.green.opacity(0.23), .clear],
-                           center: .init(x: 0.72, y: 0.76), startRadius: 10, endRadius: 240)
+            RadialGradient(colors: [.green.opacity(colorScheme == .dark ? 0.22 : 0.12), .clear],
+                           center: .init(x: 0.74, y: 0.74), startRadius: 10, endRadius: 240)
                 .ignoresSafeArea()
             ScrollView {
                 VStack(spacing: 28) {
@@ -3129,9 +3163,21 @@ struct ActiveCallView: View {
     @ViewBuilder private var callBackgroundPhoto: some View {
         if let data = contactPhotoData, let photo = UIImage(data: data) {
             GeometryReader { bounds in
-                Image(uiImage: photo).resizable().scaledToFill()
-                    .frame(width: bounds.size.width, height: bounds.size.height)
-                    .clipped().overlay(Color.black.opacity(0.5))
+                ZStack {
+                    Color.black
+                    Image(uiImage: photo)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: bounds.size.width, height: bounds.size.height)
+                        .blur(radius: 28)
+                        .opacity(0.45)
+                        .clipped()
+                    Image(uiImage: photo)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: bounds.size.width, maxHeight: bounds.size.height)
+                        .overlay(Color.black.opacity(0.32))
+                }
             }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
         }
     }

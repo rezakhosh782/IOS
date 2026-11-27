@@ -792,7 +792,7 @@ struct iTamasSettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 dashboard
-                bridgeSettingsGroup("Call Setting", "تنظیمات تماس") {
+                bridgeSettingsGroup("Cellular", "شبکهٔ همراه") {
                     Toggle(isOn: Binding(get: { model.androidAirplaneMode ?? false }, set: { enabled in
                         guard !airplaneBusy else { return }
                         airplaneBusy = true
@@ -811,11 +811,15 @@ struct iTamasSettingsView: View {
                             "تغییر تأیید نشد. دسترسی سیستمی اندروید را بررسی کنید.")).font(.footnote)
                     }
                     if let agent = model.currentAndroidAgent {
+                        Divider().padding(.leading, 42)
                         androidHotspotRow(agentID: agent.id)
                         Divider().padding(.leading, 42)
                         androidMobileDataRow(agentID: agent.id)
                         androidDataSimRow(agentID: agent.id)
                     }
+                }
+                bridgeSettingsGroup("Call Setting", "تنظیمات تماس") {
+                    bridgeSettingsSIMRow(sms: false)
                     Divider().padding(.leading, 42)
                     Toggle(isOn: $carrierRingbackEnabled) {
                         bridgeSettingsRow(L10n.t("Voice before operator switch-on"), "speaker.wave.2", .green) { EmptyView() }
@@ -829,14 +833,14 @@ struct iTamasSettingsView: View {
                     Divider().padding(.leading, 42)
                     bridgeSettingsLink(.audioBuffer, dashboardText("Audio buffering", "بافر صدا"), "waveform", .orange)
                     Divider().padding(.leading, 42)
-                    bridgeSettingsSIMRow(sms: false)
-                    Divider().padding(.leading, 42)
                     bridgeSettingsLink(.importCallHistory,
                         dashboardText("Import Android Call History", "انتقال تاریخچهٔ تماس اندروید"),
                         "phone.arrow.down.left", .green)
                 }
 
-                bridgeSettingsGroup("SMS Setting", "تنظیمات پیامک") {
+                bridgeSettingsGroup("SMS and Notification Setting", "تنظیمات پیامک و اعلان‌ها") {
+                    bridgeSettingsSIMRow(sms: true)
+                    Divider().padding(.leading, 42)
                     Toggle(isOn: Binding(get: { !pureLocalEnabled && cloudSignalingEnabled }, set: {
                         cloudSignalingEnabled = $0
                         model.setCloudSignalingEnabled($0)
@@ -901,8 +905,6 @@ struct iTamasSettingsView: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    Divider().padding(.leading, 42)
-                    bridgeSettingsSIMRow(sms: true)
                     Divider().padding(.leading, 42)
                     bridgeSettingsLink(.importSMSHistory,
                         dashboardText("Import Android SMS History", "انتقال تاریخچهٔ پیامک اندروید"),
@@ -2587,15 +2589,107 @@ final class FeedbackUploader {
 }
 
 
+enum SIMCustomNameStore {
+    private static func key(for slot: AndroidSIMSlot) -> String {
+        "itamas.sim.custom_name.\(slot.subID ?? slot.slotIndex ?? -1).\(slot.id)"
+    }
+
+    static func customName(for slot: AndroidSIMSlot) -> String {
+        UserDefaults.standard.string(forKey: key(for: slot))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    static func setCustomName(_ name: String, for slot: AndroidSIMSlot) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            UserDefaults.standard.removeObject(forKey: key(for: slot))
+        } else {
+            UserDefaults.standard.set(trimmed, forKey: key(for: slot))
+        }
+    }
+
+    static func displayName(for slot: AndroidSIMSlot) -> String {
+        let custom = customName(for: slot)
+        return custom.isEmpty ? slot.label : custom
+    }
+}
+
 struct AndroidSIMNetworkSettings: View {
     @EnvironmentObject private var model: AppModel
     let slot: AndroidSIMSlot
-    @State private var apn = APNProfile()
-    @State private var apnProfiles: [String] = []
-    @State private var apnEntries: [APNProfile] = []
+    @State private var simName: String
+
+    init(slot: AndroidSIMSlot) {
+        self.slot = slot
+        _simName = State(initialValue: SIMCustomNameStore.customName(for: slot))
+    }
+
+    private var liveSlot: AndroidSIMSlot {
+        guard let agent = model.currentAndroidAgent else { return slot }
+        return model.radioSlots(for: agent.id).first(where: { $0.id == slot.id && $0.subID == slot.subID }) ?? slot
+    }
+
+    var body: some View {
+        Form {
+            Section(dashboardText("SIM Label", "نام سیم‌کارت")) {
+                TextField(liveSlot.label, text: $simName)
+                    .onChange(of: simName) { newValue in
+                        SIMCustomNameStore.setCustomName(newValue, for: slot)
+                        model.objectWillChange.send()
+                    }
+                if let level = liveSlot.signalLevel {
+                    LabeledContent(dashboardText("Signal", "آنتن"), value: "\(level)/4")
+                }
+                if let dbm = liveSlot.signalDBM {
+                    LabeledContent(dashboardText("Strength", "قدرت سیگنال"), value: "\(dbm) dBm")
+                }
+                LabeledContent(dashboardText("Current network", "شبکهٔ فعلی"), value: liveSlot.networkMode ?? "—")
+            }
+
+            Section(dashboardText("Network Settings", "تنظیمات شبکه")) {
+                NavigationLink {
+                    AndroidSIMPreferredNetworkView(slot: liveSlot).environmentObject(model)
+                } label: {
+                    HStack(spacing: 12) {
+                        DashboardIcon(symbol: "antenna.radiowaves.left.and.right", color: .blue)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(dashboardText("Preferred Network", "نوع شبکهٔ ترجیحی"))
+                                .font(.body)
+                            if let mode = liveSlot.networkMode, !mode.isEmpty {
+                                Text(mode)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+
+                NavigationLink {
+                    AndroidSIMAPNListView(slot: liveSlot).environmentObject(model)
+                } label: {
+                    HStack(spacing: 12) {
+                        DashboardIcon(symbol: "network", color: .teal)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("APN")
+                                .font(.body)
+                            Text(dashboardText("Access Point Names", "نام نقاط دسترسی"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle(SIMCustomNameStore.displayName(for: liveSlot))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct AndroidSIMPreferredNetworkView: View {
+    @EnvironmentObject private var model: AppModel
+    let slot: AndroidSIMSlot
+    @State private var selectedNetwork: String
     @State private var working = false
     @State private var status: String?
-    @State private var selectedNetwork: String
 
     private static func preferredNetworkKey(subID: Int?) -> String {
         "itamas.preferred_network.\(subID ?? -1)"
@@ -2607,30 +2701,16 @@ struct AndroidSIMNetworkSettings: View {
         _selectedNetwork = State(initialValue: (saved?.isEmpty == false ? saved! : (slot.networkMode ?? "")))
     }
 
-    private var liveSlot: AndroidSIMSlot {
-        guard let agent = model.currentAndroidAgent else { return slot }
-        return model.radioSlots(for: agent.id).first(where: { $0.id == slot.id && $0.subID == slot.subID }) ?? slot
-    }
-
     var body: some View {
         Form {
-            Section {
-                LabeledContent("SIM", value: liveSlot.label)
-                if let level = liveSlot.signalLevel {
-                    LabeledContent(dashboardText("Signal", "آنتن"), value: "\(level)/4")
-                }
-                if let dbm = liveSlot.signalDBM {
-                    LabeledContent(dashboardText("Strength", "قدرت سیگنال"), value: "\(dbm) dBm")
-                }
-                LabeledContent(dashboardText("Current network", "شبکهٔ فعلی"), value: liveSlot.networkMode ?? "—")
-            }
-            Section(dashboardText("Preferred network", "نوع شبکهٔ ترجیحی")) {
+            Section(dashboardText("Preferred Network", "نوع شبکهٔ ترجیحی")) {
                 ForEach(["5g", "lte", "3g"], id: \.self) { mode in
                     Button {
-                        perform("network_set", value: mode)
+                        applyNetwork(mode)
                     } label: {
                         HStack {
                             Text(mode.uppercased())
+                                .foregroundStyle(.primary)
                             Spacer()
                             let current = selectedNetwork.uppercased()
                             let selected = mode == "5g" ? (current.contains("NR") || current.contains("5G"))
@@ -2644,158 +2724,201 @@ struct AndroidSIMNetworkSettings: View {
                     .disabled(working || slot.subID == nil)
                 }
             }
-            Section("APN") {
-                ForEach(apnEntries) { entry in
-                    Button { apn = entry } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(entry.name.isEmpty ? entry.apn : entry.name)
-                                if entry.name != entry.apn {
-                                    Text(entry.apn).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                            if entry.id == apn.id { Image(systemName: "checkmark") }
-                        }
-                    }.disabled(working)
+            if let status {
+                Section {
+                    Text(status).font(.footnote).foregroundStyle(.secondary)
                 }
-                TextField("Name", text: $apn.name)
-                TextField("APN", text: $apn.apn).textInputAutocapitalization(.never).autocorrectionDisabled()
-                TextField("Proxy", text: $apn.proxy)
-                TextField("Port", text: $apn.port).keyboardType(.numbersAndPunctuation)
-                TextField("Username", text: $apn.user).textInputAutocapitalization(.never).autocorrectionDisabled()
-                SecureField("Password", text: $apn.password)
-                TextField("Server", text: $apn.server)
-                TextField("MMSC", text: $apn.mmsc).textInputAutocapitalization(.never).autocorrectionDisabled()
-                TextField("MMS proxy", text: $apn.mmsproxy)
-                TextField("MMS port", text: $apn.mmsport).keyboardType(.numbersAndPunctuation)
-                TextField("MCC", text: $apn.mcc).keyboardType(.numberPad)
-                TextField("MNC", text: $apn.mnc).keyboardType(.numberPad)
-                TextField("APN type", text: $apn.type).textInputAutocapitalization(.never).autocorrectionDisabled()
-                TextField("Authentication type (0–3)", text: $apn.authtype).keyboardType(.numberPad)
-                TextField("APN protocol", text: $apn.protocolValue).textInputAutocapitalization(.never).autocorrectionDisabled()
-                TextField("Roaming protocol", text: $apn.roamingProtocol).textInputAutocapitalization(.never).autocorrectionDisabled()
-                TextField("Bearer", text: $apn.bearer).keyboardType(.numbersAndPunctuation)
-                TextField("MVNO type", text: $apn.mvnoType)
-                TextField("MVNO match data", text: $apn.mvnoMatchData)
-                Toggle("APN enabled", isOn: $apn.carrierEnabled)
-                Button(dashboardText("Save or add APN", "ذخیره یا افزودن APN")) {
-                    performAPN()
-                }
-                .disabled(working || slot.subID == nil || apn.apn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            if let status { Section { Text(status).font(.footnote) } }
-        }
-        .navigationTitle(liveSlot.label)
-        .onChange(of: liveSlot.networkMode) { newMode in
-            // Only adopt live radio mode when no explicit preferred mode (e.g. 5G in an LTE area) is saved.
-            let hasSaved = UserDefaults.standard.string(forKey: Self.preferredNetworkKey(subID: slot.subID))?.isEmpty == false
-            if !working, !hasSaved, let newMode, !newMode.isEmpty {
-                selectedNetwork = newMode
             }
         }
-        .task {
-            guard slot.subID != nil else { return }
-            working = true
-            defer { working = false }
-            do { try await loadAPNs() }
-            catch { status = error.localizedDescription }
-        }
+        .navigationTitle(dashboardText("Preferred Network", "نوع شبکهٔ ترجیحی"))
+        .navigationBarTitleDisplayMode(.inline)
     }
 
-    private struct APNList: Decodable {
-        let active: String
-        let profiles: [String]
-        let entries: [APNProfile]?
-    }
-
-    private struct APNProfile: Codable, Identifiable, Equatable {
-        var id = ""
-        var name = ""
-        var apn = ""
-        var proxy = ""
-        var port = ""
-        var user = ""
-        var password = ""
-        var server = ""
-        var mmsc = ""
-        var mmsproxy = ""
-        var mmsport = ""
-        var mcc = ""
-        var mnc = ""
-        var numeric = ""
-        var authtype = "-1"
-        var type = "default,supl"
-        var protocolValue = "IPV4V6"
-        var roamingProtocol = "IPV4V6"
-        var carrierEnabled = true
-        var bearer = "0"
-        var mvnoType = ""
-        var mvnoMatchData = ""
-
-        enum CodingKeys: String, CodingKey {
-            case id, name, apn, proxy, port, user, password, server, mmsc, mmsproxy, mmsport, mcc, mnc, numeric
-            case authtype, type, bearer
-            case protocolValue = "protocol"
-            case roamingProtocol = "roaming_protocol"
-            case carrierEnabled = "carrier_enabled"
-            case mvnoType = "mvno_type"
-            case mvnoMatchData = "mvno_match_data"
-        }
-    }
-
-    private func loadAPNs() async throws {
-        let response = try await model.androidNetworkCommand("apn", slot: slot, value: ":list")
-        let list = try JSONDecoder().decode(APNList.self, from: Data(response.utf8))
-        apnProfiles = list.profiles
-        apnEntries = list.entries ?? []
-        apn = apnEntries.first(where: { $0.apn == list.active }) ?? APNProfile(apn: list.active)
-    }
-
-    private func performAPN() {
+    private func applyNetwork(_ mode: String) {
         working = true
         status = nil
         Task {
             do {
-                var edited = apn
-                edited.apn = edited.apn.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !edited.mcc.isEmpty && !edited.mnc.isEmpty {
-                    edited.numeric = edited.mcc + edited.mnc
-                }
-                let data = try JSONEncoder().encode(edited)
-                guard let value = String(data: data, encoding: .utf8) else { throw VoBLECentralError.invalidResponse }
-                _ = try await model.androidNetworkCommand("apn", slot: slot, value: value)
-                try await loadAPNs()
-                status = dashboardText("APN profile saved and selected", "پروفایل APN ذخیره و انتخاب شد")
-            } catch { status = error.localizedDescription }
-            working = false
-        }
-    }
-
-    private func perform(_ command: String, value: String) {
-        working = true
-        status = nil
-        Task {
-            do {
-                let applied = try await model.androidNetworkCommand(command, slot: slot, value: value)
-                if command == "apn" {
-                    apn.apn = applied
-                }
-                if command == "network_set" {
-                    let target = value == "5g" ? "5G" : value.uppercased()
-                    selectedNetwork = target
-                    UserDefaults.standard.set(target, forKey: Self.preferredNetworkKey(subID: slot.subID))
-                    if let agentID = model.currentAndroidAgent?.id,
-                       let central = model.vobleHub.session(for: agentID) {
-                        for _ in 0..<2 {
-                            try? await Task.sleep(for: .milliseconds(700))
-                            await central.refreshDeviceInformation(preserveCachedUntilResponse: true)
-                        }
+                _ = try await model.androidNetworkCommand("network_set", slot: slot, value: mode)
+                let target = mode == "5g" ? "5G" : mode.uppercased()
+                selectedNetwork = target
+                UserDefaults.standard.set(target, forKey: Self.preferredNetworkKey(subID: slot.subID))
+                if let agentID = model.currentAndroidAgent?.id,
+                   let central = model.vobleHub.session(for: agentID) {
+                    for _ in 0..<2 {
+                        try? await Task.sleep(for: .milliseconds(700))
+                        await central.refreshDeviceInformation(preserveCachedUntilResponse: true)
                     }
                 }
                 status = dashboardText("Applied on Android", "روی اندروید اعمال شد")
-            } catch { status = error.localizedDescription }
+            } catch {
+                status = error.localizedDescription
+            }
             working = false
+        }
+    }
+}
+
+private struct AndroidSIMAPNListView: View {
+    @EnvironmentObject private var model: AppModel
+    let slot: AndroidSIMSlot
+    @State private var apnEntries: [APNProfile] = []
+    @State private var loading = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        List {
+            if loading && apnEntries.isEmpty {
+                HStack {
+                    ProgressView()
+                    Text(dashboardText("Loading APNs…", "در حال بارگذاری APNها…"))
+                        .foregroundStyle(.secondary)
+                }
+            } else if apnEntries.isEmpty {
+                Text(dashboardText("No APNs found. Tap + to add one.", "APNای یافت نشد. برای افزودن + را بزنید."))
+                    .foregroundStyle(.secondary)
+            } else {
+                Section("APN") {
+                    ForEach(apnEntries) { entry in
+                        NavigationLink {
+                            AndroidSIMAPNEditView(slot: slot, profile: entry, onSaved: { loadAPNs() })
+                                .environmentObject(model)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(entry.name.isEmpty ? entry.apn : entry.name)
+                                    .font(.body)
+                                if !entry.apn.isEmpty {
+                                    Text(entry.apn)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let errorMessage {
+                Section {
+                    Text(errorMessage).font(.footnote).foregroundStyle(.red)
+                }
+            }
+        }
+        .navigationTitle("APN")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink {
+                    AndroidSIMAPNEditView(slot: slot, profile: APNProfile(), onSaved: { loadAPNs() })
+                        .environmentObject(model)
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel(dashboardText("Add APN", "افزودن APN"))
+            }
+        }
+        .task { loadAPNs() }
+        .refreshable { loadAPNs() }
+    }
+
+    private func loadAPNs() {
+        loading = true
+        errorMessage = nil
+        Task {
+            defer { loading = false }
+            do {
+                let raw = try await model.androidNetworkCommand("apn", slot: slot, value: ":list")
+                if let data = raw.data(using: .utf8),
+                   let decoded = try? JSONDecoder().decode([APNProfile].self, from: data) {
+                    apnEntries = decoded
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+}
+
+private struct AndroidSIMAPNEditView: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let slot: AndroidSIMSlot
+    @State var profile: APNProfile
+    var onSaved: () -> Void
+    @State private var saving = false
+    @State private var status: String?
+
+    var body: some View {
+        Form {
+            Section(dashboardText("APN Details", "مشخصات APN")) {
+                TextField(dashboardText("Name", "نام"), text: $profile.name)
+                TextField("APN", text: $profile.apn)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField(dashboardText("Proxy", "پراکسی"), text: $profile.proxy)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField(dashboardText("Port", "پورت"), text: $profile.port)
+                    .keyboardType(.numberPad)
+                TextField(dashboardText("Username", "نام کاربری"), text: $profile.user)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField(dashboardText("Password", "رمز عبور"), text: $profile.password)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField("MMSC", text: $profile.mmsc)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField("APN Type", text: $profile.type)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField("Protocol", text: $profile.protocolName)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+
+            Section {
+                Button {
+                    saveAPN()
+                } label: {
+                    HStack {
+                        Spacer()
+                        if saving {
+                            ProgressView()
+                        } else {
+                            Text(dashboardText("Save APN", "ذخیرهٔ APN"))
+                                .font(.headline)
+                        }
+                        Spacer()
+                    }
+                }
+                .disabled(saving || profile.apn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            if let status {
+                Section {
+                    Text(status).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .navigationTitle(profile.id.isEmpty ? dashboardText("New APN", "APN جدید") : (profile.name.isEmpty ? profile.apn : profile.name))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func saveAPN() {
+        saving = true
+        status = nil
+        Task {
+            defer { saving = false }
+            do {
+                let encoded = (try? JSONEncoder().encode(profile)).flatMap { String(data: $0, encoding: .utf8) } ?? profile.apn
+                _ = try await model.androidNetworkCommand("apn", slot: slot, value: encoded)
+                status = dashboardText("Saved on Android", "روی اندروید ذخیره شد")
+                onSaved()
+                dismiss()
+            } catch {
+                status = error.localizedDescription
+            }
         }
     }
 }

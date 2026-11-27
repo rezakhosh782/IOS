@@ -189,7 +189,9 @@ final class iTamasNotificationDelegate: NSObject, UIApplicationDelegate, @precon
         // Wake CoreBluetooth State Restoration & CallKit/SMS handlers immediately on cold
         // background launch (e.g. after app termination / OS relaunch for BLE events),
         // without waiting for SwiftUI RootView.onAppear.
-        if launchOptions?[.bluetoothCentrals] != nil || policy.startsBluetooth {
+        if launchOptions?[.bluetoothCentrals] != nil
+            || UIApplication.shared.applicationState == .background
+            || policy.startsBluetooth {
             iTamasBackgroundRuntime.bootstrapBLE?()
         }
 #if DEBUG

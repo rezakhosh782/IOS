@@ -46,7 +46,7 @@ struct BridgeDashboardView: View {
         VStack(spacing: 12) {
             bridgeCard
             androidDeviceCard
-            Text(dashboardText("Cellular Data", "دادهٔ همراه"))
+            Text(dashboardText("SIM Manager", "مدیریت سیم‌کارت"))
                 .font(.caption.bold()).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             simCards
