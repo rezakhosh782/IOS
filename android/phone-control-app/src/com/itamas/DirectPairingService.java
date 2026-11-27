@@ -77,7 +77,15 @@ public final class DirectPairingService extends Service {
     private final Runnable checkConnection = new Runnable() { public void run() {
         if (!connecting) return;
         ShizukuBridgeManager bridge = ShizukuBridgeManager.get(DirectPairingService.this);
-        if (bridge.privilegeConnected() && bridge.bridgeRunning()) { finish("Direct audio service connected"); return; }
+        if (bridge.privilegeConnected() && bridge.bridgeRunning()) {
+            finish("Direct audio service connected");
+            try {
+                Intent ret = new Intent(DirectPairingService.this, MainActivity.class);
+                ret.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                startActivity(ret);
+            } catch (Exception ignored) { }
+            return;
+        }
         if (SystemClock.elapsedRealtime() >= deadline) { finish("Paired, but the audio service did not start. Check diagnostics in iTamas."); return; }
         handler.postDelayed(this, 1000);
     }};

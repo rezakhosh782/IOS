@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -22,7 +23,7 @@ import android.widget.TextView;
 
 /**
  * Animated first-launch onboarding and interactive step-by-step setup wizard
- * with custom iTamas emerald-indigo branding and live status verification.
+ * with Back navigation, auto-launch per step, and distinct animated illustrations.
  */
 final class SetupWizardOverlay extends FrameLayout {
 
@@ -37,7 +38,7 @@ final class SetupWizardOverlay extends FrameLayout {
     }
 
     private static final int INTRO_COUNT = 3;
-    private static final int STEP_COUNT = 5;
+    private static final int STEP_COUNT = 4;
 
     private final Host host;
     private final boolean dark;
@@ -53,10 +54,12 @@ final class SetupWizardOverlay extends FrameLayout {
     // mode: 0 = intro slides, 1 = interactive setup steps, 2 = all set celebration
     private int mode;
     private int index;
+    private final boolean[] autoTriggered = new boolean[STEP_COUNT];
     private FrameLayout stage;
     private LinearLayout dotsRow;
     private TextView primaryBtn;
     private TextView secondaryBtn;
+    private TextView backBtn;
     private TextView langBtn;
     private TextView progressLabel;
 
@@ -64,9 +67,9 @@ final class SetupWizardOverlay extends FrameLayout {
         super(context);
         this.host = host;
         this.dark = host.isDarkMode();
-        this.bgTop = dark ? Color.rgb(12, 17, 24) : Color.rgb(242, 248, 247);
-        this.bgBottom = dark ? Color.rgb(18, 22, 34) : Color.rgb(235, 240, 250);
-        this.surface = dark ? Color.rgb(26, 33, 46) : Color.WHITE;
+        this.bgTop = dark ? Color.rgb(11, 15, 25) : Color.rgb(241, 248, 247);
+        this.bgBottom = dark ? Color.rgb(17, 23, 38) : Color.rgb(233, 240, 252);
+        this.surface = dark ? Color.rgb(24, 32, 47) : Color.WHITE;
         this.textPrimary = dark ? Color.rgb(241, 245, 249) : Color.rgb(15, 23, 42);
         this.textMuted = dark ? Color.rgb(148, 163, 184) : Color.rgb(71, 85, 105);
         this.mode = startInSteps ? 1 : 0;
@@ -93,12 +96,36 @@ final class SetupWizardOverlay extends FrameLayout {
 
         LinearLayout root = new LinearLayout(getContext());
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(42), dp(20), dp(26));
+        root.setPadding(dp(20), dp(42), dp(20), dp(24));
 
-        // Top bar: language pill + progress / close
         LinearLayout topBar = new LinearLayout(getContext());
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
+
+        backBtn = new TextView(getContext());
+        backBtn.setText(fa ? "بازگشت" : "Back");
+        backBtn.setTextSize(13);
+        backBtn.setTextColor(textPrimary);
+        backBtn.setTypeface(host.boldFont());
+        backBtn.setPadding(dp(14), dp(7), dp(14), dp(7));
+        GradientDrawable backBg = new GradientDrawable();
+        backBg.setColor(dark ? Color.argb(40, 255, 255, 255) : Color.argb(24, 15, 23, 42));
+        backBg.setCornerRadius(dp(18));
+        backBtn.setBackground(backBg);
+        backBtn.setOnClickListener(v -> goBack());
+        topBar.addView(backBtn);
+
+        View spacer1 = new View(getContext());
+        topBar.addView(spacer1, new LinearLayout.LayoutParams(0, 1, 1));
+
+        progressLabel = new TextView(getContext());
+        progressLabel.setTextSize(13);
+        progressLabel.setTextColor(textMuted);
+        progressLabel.setTypeface(host.boldFont());
+        topBar.addView(progressLabel);
+
+        View spacer2 = new View(getContext());
+        topBar.addView(spacer2, new LinearLayout.LayoutParams(0, 1, 1));
 
         langBtn = new TextView(getContext());
         langBtn.setText(fa ? "English" : "فارسی");
@@ -113,34 +140,22 @@ final class SetupWizardOverlay extends FrameLayout {
         langBtn.setOnClickListener(v -> host.onLanguageToggled());
         topBar.addView(langBtn);
 
-        View spacer = new View(getContext());
-        topBar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
-
-        progressLabel = new TextView(getContext());
-        progressLabel.setTextSize(13);
-        progressLabel.setTextColor(textMuted);
-        progressLabel.setTypeface(host.boldFont());
-        topBar.addView(progressLabel);
-
         root.addView(topBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Animated stage
         stage = new FrameLayout(getContext());
         root.addView(stage, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
-        // Dots indicator
         dotsRow = new LinearLayout(getContext());
         dotsRow.setOrientation(LinearLayout.HORIZONTAL);
         dotsRow.setGravity(Gravity.CENTER);
         dotsRow.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         LinearLayout.LayoutParams dotsLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(22));
-        dotsLp.bottomMargin = dp(14);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(20));
+        dotsLp.bottomMargin = dp(12);
         root.addView(dotsRow, dotsLp);
 
-        // Primary action button
         primaryBtn = new TextView(getContext());
         primaryBtn.setGravity(Gravity.CENTER);
         primaryBtn.setTextSize(16);
@@ -155,7 +170,6 @@ final class SetupWizardOverlay extends FrameLayout {
         root.addView(primaryBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Secondary action button
         secondaryBtn = new TextView(getContext());
         secondaryBtn.setGravity(Gravity.CENTER);
         secondaryBtn.setTextSize(14);
@@ -169,6 +183,26 @@ final class SetupWizardOverlay extends FrameLayout {
 
         addView(root, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private void goBack() {
+        if (mode == 2) {
+            mode = 1;
+            index = STEP_COUNT - 1;
+            renderCurrent(true, -1);
+        } else if (mode == 1) {
+            if (index > 0) {
+                index--;
+                renderCurrent(true, -1);
+            } else {
+                mode = 0;
+                index = INTRO_COUNT - 1;
+                renderCurrent(true, -1);
+            }
+        } else if (mode == 0 && index > 0) {
+            index--;
+            renderCurrent(true, -1);
+        }
     }
 
     private void renderCurrent(boolean animate, int direction) {
@@ -193,8 +227,13 @@ final class SetupWizardOverlay extends FrameLayout {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
 
+        boolean canGoBack = !(mode == 0 && index == 0);
+        backBtn.setVisibility(canGoBack ? View.VISIBLE : View.INVISIBLE);
+
         renderDots();
         updateButtons(fa);
+
+
     }
 
     private View buildPageView(boolean fa) {
@@ -205,13 +244,13 @@ final class SetupWizardOverlay extends FrameLayout {
         LinearLayout box = new LinearLayout(getContext());
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.setPadding(dp(4), dp(16), dp(4), dp(12));
+        box.setPadding(dp(4), dp(10), dp(4), dp(12));
 
-        int artKind = mode == 0 ? index : (mode == 1 ? 3 + index : 8);
+        int artKind = mode == 0 ? index : (mode == 1 ? (index == 0 ? 4 : (index == 1 ? 6 : (index == 2 ? 5 : 7))) : 8);
         WizardHeroArtView art = new WizardHeroArtView(getContext(), artKind, accent, accentAlt, success, dark);
-        LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(dp(190), dp(190));
-        artLp.topMargin = dp(8);
-        artLp.bottomMargin = dp(20);
+        LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(dp(220), dp(176));
+        artLp.topMargin = dp(4);
+        artLp.bottomMargin = dp(16);
         box.addView(art, artLp);
 
         String title;
@@ -232,44 +271,40 @@ final class SetupWizardOverlay extends FrameLayout {
             String[] bodiesFa = {
                     "تماس‌ها و پیامک‌های سیم‌کارت این گوشی بدون نیاز به اینترنت و از طریق بلوتوث روی آیفون شما می‌آیند.",
                     "هیچ تماس، پیامک یا مخاطبی به سرور ارسال نمی‌شود. همه‌چیز رمزنگاری‌شده و مستقیم بین دو گوشی شماست.",
-                    "در ۵ مرحله کوتاه مجوزها، پل صوتی و جفت‌سازی بلوتوث را انجام می‌دهیم تا گوشی اندروید را در کیف بگذارید."
+                    "در ۴ مرحله کوتاه و خودکار، مجوزها، پل صوتی، برنامه پیش‌فرض تماس و پیامک را آماده می‌کنیم."
             };
             String[] bodiesEn = {
                     "Calls and texts from this Android SIM ring right on your iPhone over local Bluetooth, with no internet required.",
                     "No calls, texts, or contacts ever leave your devices. Everything flows directly over an encrypted local link.",
-                    "In 5 quick steps we configure permissions, call audio, and Bluetooth pairing so you can keep this phone in your bag."
+                    "In 4 quick steps we configure permissions, call audio bridge, default phone app, and SMS access."
             };
             title = fa ? titlesFa[index] : titlesEn[index];
             body = fa ? bodiesFa[index] : bodiesEn[index];
         } else if (mode == 1) {
             stepDone = host.isStepDone(index);
             String[] titlesFa = {
-                    "۱. مجوزهای تلفن، پیامک و بلوتوث",
-                    "۲. اجرای پایدار در پس‌زمینه",
+                    "۱. مجوزهای تلفن، اعلان‌ها و بلوتوث",
+                    "۲. راه‌اندازی پل صوتی تماس",
                     "۳. برنامه پیش‌فرض تماس",
-                    "۴. راه‌اندازی پل صوتی تماس",
-                    "۵. جفت‌سازی با آیفون"
+                    "۴. مجوز پیامک (SMS)"
             };
             String[] titlesEn = {
-                    "1. Phone, SMS & Bluetooth Permissions",
-                    "2. Background Battery Exemption",
+                    "1. Phone, Notifications & Bluetooth",
+                    "2. Call Audio Bridge",
                     "3. Default Phone App",
-                    "4. Call Audio Bridge",
-                    "5. Pair with iPhone"
+                    "4. SMS Permissions"
             };
             String[] bodiesFa = {
-                    "برای انتقال تماس، پیامک و نمایش مخاطبین روی آیفون، مجوزهای اصلی اندروید را تأیید کنید.",
-                    "محدودیت باتری را برای آی‌تماس بردارید تا وقتی گوشی در کیف است اتصال بلوتوث قطع نشود.",
-                    "آی‌تماس را به‌عنوان برنامه پیش‌فرض تلفن انتخاب کنید تا پاسخ‌گویی و مدیریت تماس بدون اختلال انجام شود.",
-                    "سرویس پل صوتی را از طریق Wireless Debugging یا Root فعال کنید تا صدای مکالمه دوطرفه روی آیفون منتقل شود.",
-                    "در آیفون برنامه آی‌تماس را باز کنید، روی Pair Android Device بزنید و کد ۶ رقمی را تأیید کنید."
+                    "ابتدا مجوزهای تلفن، وضعیت سیم‌کارت، مخاطبین، اعلان‌ها و بلوتوث را تأیید کنید.",
+                    "با زدن دکمه زیر، سرویس Wireless Debugging شروع شده و تنظیمات توسعه‌دهنده باز می‌شود. پس از وارد کردن کد ۶ رقمی در اعلان و اتصال، تنظیمات محدودشده (Allow restricted settings) به‌صورت خودکار فعال شده و به همین مرحله برمی‌گردید.",
+                    "آی‌تماس را به‌عنوان برنامه پیش‌فرض تلفن انتخاب کنید تا پاسخ‌گویی و مدیریت تماس‌ها بدون اختلال انجام شود.",
+                    "در آخرین مرحله، مجوز ارسال و دریافت پیامک (SMS) را تأیید کنید تا پیامک‌های این سیم‌کارت روی آیفون شما همگام‌سازی شوند."
             };
             String[] bodiesEn = {
-                    "Allow Phone, SMS, Contacts, Notifications, and Nearby Bluetooth permissions so iTamas can bridge your SIM.",
-                    "Disable battery optimization so Android keeps the Bluetooth link alive while the screen is off.",
+                    "First allow Phone, SIM status, Contacts, Notifications, and Nearby Bluetooth permissions.",
+                    "Tapping below starts Wireless Debugging pairing and opens Developer Options. Once connected, Restricted Settings are enabled automatically and you return right here.",
                     "Set iTamas as the default phone app for seamless incoming and outgoing call control.",
-                    "Enable the Call Audio Bridge via Wireless Debugging or Root so two-way call voice reaches your iPhone.",
-                    "Open iTamas on your iPhone, tap Pair Android Device, and confirm the 6-digit security code."
+                    "Finally, allow SMS permissions so texts on this SIM sync seamlessly with your iPhone."
             };
             title = fa ? titlesFa[index] : titlesEn[index];
             body = fa ? bodiesFa[index] : bodiesEn[index];
@@ -282,7 +317,7 @@ final class SetupWizardOverlay extends FrameLayout {
 
         TextView titleView = new TextView(getContext());
         titleView.setText(title);
-        titleView.setTextSize(23);
+        titleView.setTextSize(22);
         titleView.setTextColor(textPrimary);
         titleView.setTypeface(host.boldFont());
         titleView.setGravity(Gravity.CENTER);
@@ -290,14 +325,22 @@ final class SetupWizardOverlay extends FrameLayout {
 
         TextView bodyView = new TextView(getContext());
         bodyView.setText(body);
-        bodyView.setTextSize(15);
+        bodyView.setTextSize(false ? 14 : 15);
         bodyView.setTextColor(textMuted);
         bodyView.setTypeface(host.regularFont());
-        bodyView.setGravity(Gravity.CENTER);
+        bodyView.setGravity(false ? Gravity.START : Gravity.CENTER);
         bodyView.setLineSpacing(dp(4), 1.0f);
         LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         bodyLp.topMargin = dp(12);
+        if (false) {
+            bodyView.setPadding(dp(16), dp(14), dp(16), dp(14));
+            GradientDrawable cardBg = new GradientDrawable();
+            cardBg.setColor(surface);
+            cardBg.setCornerRadius(dp(18));
+            cardBg.setStroke(dp(1), dark ? Color.argb(40, 255, 255, 255) : Color.argb(24, 15, 23, 42));
+            bodyView.setBackground(cardBg);
+        }
         box.addView(bodyView, bodyLp);
 
         if (mode == 1) {
@@ -317,7 +360,7 @@ final class SetupWizardOverlay extends FrameLayout {
             badge.setBackground(bBg);
             LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            bLp.topMargin = dp(18);
+            bLp.topMargin = dp(16);
             box.addView(badge, bLp);
         }
 
@@ -372,7 +415,12 @@ final class SetupWizardOverlay extends FrameLayout {
                         : (fa ? "پایان راه‌اندازی" : "Finish Setup"));
                 primaryBtn.setOnClickListener(v -> advanceStep());
             } else {
-                primaryBtn.setText(fa ? "انجام این مرحله" : "Set Up This Step");
+                String actionLabel;
+                if (index == 0) actionLabel = fa ? "اعطای مجوزها و اعلان‌ها" : "Grant Permissions & Notifications";
+                else if (index == 1) actionLabel = fa ? "راه‌اندازی پل صوتی" : "Set Up Call Audio Bridge";
+                else if (index == 2) actionLabel = fa ? "انتخاب به‌عنوان برنامه پیش‌فرض تماس" : "Set as Default Phone App";
+                else actionLabel = fa ? "اعطای مجوز پیامک (SMS)" : "Grant SMS Permissions";
+                primaryBtn.setText(actionLabel);
                 primaryBtn.setOnClickListener(v -> host.performStepAction(index));
             }
             secondaryBtn.setVisibility(View.VISIBLE);
@@ -411,7 +459,7 @@ final class SetupWizardOverlay extends FrameLayout {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    /** Custom animated vector hero illustration for each onboarding & setup step. */
+    /** Distinct animated vector illustration for every single intro slide and setup step. */
     private static final class WizardHeroArtView extends View {
         private final int kind;
         private final int accent;
@@ -434,7 +482,7 @@ final class SetupWizardOverlay extends FrameLayout {
         @Override protected void onAttachedToWindow() {
             super.onAttachedToWindow();
             animator = ValueAnimator.ofFloat(0f, 1f);
-            animator.setDuration(2400);
+            animator.setDuration(2200);
             animator.setRepeatCount(ValueAnimator.INFINITE);
             animator.setRepeatMode(ValueAnimator.REVERSE);
             animator.setInterpolator(new AccelerateDecelerateInterpolator());
@@ -455,53 +503,190 @@ final class SetupWizardOverlay extends FrameLayout {
             float h = getHeight();
             float cx = w / 2f;
             float cy = h / 2f;
-            float r = Math.min(w, h) * 0.44f;
+            float r = Math.min(w, h) * 0.45f;
 
             int primaryColor = kind == 8 ? success : accent;
             int secondaryColor = kind == 8 ? accent : accentAlt;
 
-            // Outer pulsing halo
             paint.setStyle(Paint.Style.FILL);
-            paint.setShader(null);
-            paint.setColor(Color.argb((int) (26 + 22 * phase),
-                    Color.red(primaryColor), Color.green(primaryColor), Color.blue(primaryColor)));
-            canvas.drawCircle(cx, cy, r * (0.88f + 0.12f * phase), paint);
-
-            // Inner gradient badge
-            paint.setShader(new LinearGradient(cx - r * 0.6f, cy - r * 0.6f, cx + r * 0.6f, cy + r * 0.6f,
-                    primaryColor, secondaryColor, Shader.TileMode.CLAMP));
-            canvas.drawCircle(cx, cy, r * 0.62f, paint);
+            paint.setShader(new LinearGradient(cx - r * 1.1f, cy - r, cx + r * 1.1f, cy + r,
+                    Color.argb(dark ? 50 : 30, Color.red(primaryColor), Color.green(primaryColor), Color.blue(primaryColor)),
+                    Color.argb(dark ? 34 : 18, Color.red(secondaryColor), Color.green(secondaryColor), Color.blue(secondaryColor)),
+                    Shader.TileMode.CLAMP));
+            RectF backdrop = new RectF(cx - r * 1.18f, cy - r * 0.92f, cx + r * 1.18f, cy + r * 0.92f);
+            canvas.drawRoundRect(backdrop, r * 0.42f, r * 0.42f, paint);
             paint.setShader(null);
 
-            // Center crisp vector glyph
-            paint.setColor(Color.WHITE);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeJoin(Paint.Join.ROUND);
-            paint.setStrokeWidth(r * 0.085f);
+            paint.setStrokeWidth(r * 0.03f);
+            paint.setColor(Color.argb((int) (40 + 45 * phase),
+                    Color.red(primaryColor), Color.green(primaryColor), Color.blue(primaryColor)));
+            canvas.drawCircle(cx, cy, r * (0.70f + 0.08f * phase), paint);
 
-            float s = r * 0.28f;
-            if (kind == 8) {
-                // Checkmark
-                canvas.drawLine(cx - s * 0.8f, cy + s * 0.05f, cx - s * 0.15f, cy + s * 0.7f, paint);
-                canvas.drawLine(cx - s * 0.15f, cy + s * 0.7f, cx + s * 0.9f, cy - s * 0.55f, paint);
-            } else if (kind == 0 || kind == 7) {
-                // Two linked phones + signal arc
-                RectF p1 = new RectF(cx - s * 1.1f, cy - s * 0.85f, cx - s * 0.2f, cy + s * 0.85f);
-                RectF p2 = new RectF(cx + s * 0.2f, cy - s * 0.85f, cx + s * 1.1f, cy + s * 0.85f);
-                canvas.drawRoundRect(p1, s * 0.2f, s * 0.2f, paint);
-                canvas.drawRoundRect(p2, s * 0.2f, s * 0.2f, paint);
+            float unit = r * 0.55f;
+            if (kind == 0) {
+                // Intro 0 & Step 5 (Pair with iPhone): Two phones + animated Bluetooth link dots
+                drawPhone(canvas, cx - unit * 1.05f, cy, unit * 0.62f, unit * 1.12f, primaryColor, false);
+                drawPhone(canvas, cx + unit * 1.05f, cy, unit * 0.62f, unit * 1.12f, secondaryColor, true);
+                paint.setStyle(Paint.Style.FILL);
+                for (int i = -1; i <= 1; i++) {
+                    float dist = Math.abs(phase * 2f - (i + 1));
+                    int alpha = (int) Math.max(70, 255 - dist * 130);
+                    paint.setColor(Color.argb(alpha, Color.red(primaryColor), Color.green(primaryColor), Color.blue(primaryColor)));
+                    canvas.drawCircle(cx + i * unit * 0.28f, cy, unit * 0.09f, paint);
+                }
             } else if (kind == 1) {
-                // Shield lock
-                RectF sh = new RectF(cx - s * 0.75f, cy - s * 0.85f, cx + s * 0.75f, cy + s * 0.85f);
-                canvas.drawRoundRect(sh, s * 0.35f, s * 0.35f, paint);
-                canvas.drawCircle(cx, cy, s * 0.22f, paint);
-            } else {
-                // Waves / Audio / Setup rings
-                canvas.drawCircle(cx, cy, s * 0.32f, paint);
-                paint.setAlpha((int) (140 + 115 * phase));
-                canvas.drawCircle(cx, cy, s * (0.72f + 0.14f * phase), paint);
+                // Intro 1: Encrypted Shield + Lock
+                Path shield = new Path();
+                shield.moveTo(cx, cy - unit * 0.98f);
+                shield.lineTo(cx + unit * 0.82f, cy - unit * 0.62f);
+                shield.lineTo(cx + unit * 0.82f, cy + unit * 0.05f);
+                shield.quadTo(cx + unit * 0.78f, cy + unit * 0.72f, cx, cy + unit * 1.02f);
+                shield.quadTo(cx - unit * 0.78f, cy + unit * 0.72f, cx - unit * 0.82f, cy + unit * 0.05f);
+                shield.lineTo(cx - unit * 0.82f, cy - unit * 0.62f);
+                shield.close();
+                paint.setStyle(Paint.Style.FILL);
+                paint.setShader(new LinearGradient(cx - unit, cy - unit, cx + unit, cy + unit,
+                        primaryColor, secondaryColor, Shader.TileMode.CLAMP));
+                canvas.drawPath(shield, paint);
+                paint.setShader(null);
+                paint.setColor(Color.WHITE);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(unit * 0.11f);
+                canvas.drawArc(new RectF(cx - unit * 0.24f, cy - unit * 0.42f, cx + unit * 0.24f, cy + unit * 0.06f),
+                        180, 180, false, paint);
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawRoundRect(new RectF(cx - unit * 0.34f, cy - unit * 0.12f, cx + unit * 0.34f, cy + unit * 0.44f),
+                        unit * 0.10f, unit * 0.10f, paint);
+            } else if (kind == 2) {
+                // Intro 2: Animated Checklist Card
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(dark ? Color.rgb(30, 41, 59) : Color.WHITE);
+                canvas.drawRoundRect(new RectF(cx - unit * 0.95f, cy - unit * 0.85f, cx + unit * 0.95f, cy + unit * 0.85f),
+                        unit * 0.24f, unit * 0.24f, paint);
+                for (int row = 0; row < 3; row++) {
+                    float ry = cy - unit * 0.42f + row * unit * 0.42f;
+                    paint.setColor(row <= (int) (phase * 2.4f) ? success : primaryColor);
+                    canvas.drawCircle(cx - unit * 0.52f, ry, unit * 0.12f, paint);
+                    paint.setColor(dark ? Color.argb(120, 226, 232, 240) : Color.argb(85, 30, 41, 59));
+                    canvas.drawRoundRect(new RectF(cx - unit * 0.26f, ry - unit * 0.07f, cx + unit * 0.62f, ry + unit * 0.07f),
+                            unit * 0.06f, unit * 0.06f, paint);
+                }
+            } else if (kind == 3) {
+                // Step 1 (Allow Restricted Settings): App Info card + pulsing 3-dot (⋮) menu
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(dark ? Color.rgb(30, 41, 59) : Color.WHITE);
+                canvas.drawRoundRect(new RectF(cx - unit * 1.05f, cy - unit * 0.82f, cx + unit * 1.05f, cy + unit * 0.82f),
+                        unit * 0.24f, unit * 0.24f, paint);
+                float dotX = cx + unit * 0.68f;
+                float dotY = cy - unit * 0.42f;
+                paint.setColor(Color.argb((int) (140 + 115 * phase), Color.red(primaryColor), Color.green(primaryColor), Color.blue(primaryColor)));
+                canvas.drawCircle(dotX, dotY, unit * 0.26f, paint);
+                paint.setColor(Color.WHITE);
+                for (int d = -1; d <= 1; d++) {
+                    canvas.drawCircle(dotX, dotY + d * unit * 0.11f, unit * 0.04f, paint);
+                }
+                paint.setColor(primaryColor);
+                canvas.drawRoundRect(new RectF(cx - unit * 0.72f, cy + unit * 0.05f, cx + unit * 0.72f, cy + unit * 0.50f),
+                        unit * 0.14f, unit * 0.14f, paint);
+                paint.setColor(Color.WHITE);
+                canvas.drawRoundRect(new RectF(cx - unit * 0.48f, cy + unit * 0.22f, cx + unit * 0.48f, cy + unit * 0.33f),
+                        unit * 0.05f, unit * 0.05f, paint);
+            } else if (kind == 4) {
+                // Step 2 (Permissions & Notifications): Animated Notification Bell with ringing tilt
+                canvas.save();
+                canvas.rotate((float) Math.sin(phase * Math.PI * 2.0) * 10f, cx, cy - unit * 0.6f);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setShader(new LinearGradient(cx - unit, cy - unit, cx + unit, cy + unit,
+                        primaryColor, secondaryColor, Shader.TileMode.CLAMP));
+                canvas.drawArc(new RectF(cx - unit * 0.55f, cy - unit * 0.65f, cx + unit * 0.55f, cy + unit * 0.45f),
+                        180, 180, true, paint);
+                canvas.drawRoundRect(new RectF(cx - unit * 0.68f, cy + unit * 0.22f, cx + unit * 0.68f, cy + unit * 0.46f),
+                        unit * 0.12f, unit * 0.12f, paint);
+                canvas.drawCircle(cx, cy + unit * 0.58f, unit * 0.16f, paint);
+                paint.setShader(null);
+                canvas.restore();
+            } else if (kind == 5) {
+                // Step 3 (Default Phone App): Phone handset + ringing arcs
+                paint.setStyle(Paint.Style.FILL);
+                paint.setShader(new LinearGradient(cx - unit, cy - unit, cx + unit, cy + unit,
+                        primaryColor, secondaryColor, Shader.TileMode.CLAMP));
+                canvas.drawCircle(cx, cy, unit * 0.85f, paint);
+                paint.setShader(null);
+                paint.setColor(Color.WHITE);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                paint.setStrokeWidth(unit * 0.14f);
+                canvas.drawArc(new RectF(cx - unit * 0.42f, cy - unit * 0.42f, cx + unit * 0.42f, cy + unit * 0.42f),
+                        130, 100, false, paint);
+                paint.setAlpha((int) (110 + 145 * phase));
+                paint.setStrokeWidth(unit * 0.08f);
+                canvas.drawArc(new RectF(cx - unit * 0.20f, cy - unit * 0.62f, cx + unit * 0.62f, cy + unit * 0.20f),
+                        -75, 65, false, paint);
                 paint.setAlpha(255);
+            } else if (kind == 6) {
+                // Step 4 (Call Audio Bridge): Animated Equalizer Waveform
+                paint.setStyle(Paint.Style.FILL);
+                float[] heights = {0.42f, 0.82f, 1.0f, 0.72f, 0.48f};
+                for (int i = 0; i < 5; i++) {
+                    float bx = cx + (i - 2) * unit * 0.34f;
+                    float wave = (float) Math.sin((phase * Math.PI * 2.0) + i * 0.9) * 0.25f + 0.75f;
+                    float bh = unit * 0.85f * heights[i] * wave;
+                    paint.setColor(i % 2 == 0 ? primaryColor : secondaryColor);
+                    canvas.drawRoundRect(new RectF(bx - unit * 0.10f, cy - bh / 2f, bx + unit * 0.10f, cy + bh / 2f),
+                            unit * 0.10f, unit * 0.10f, paint);
+                }
+            } else if (kind == 7) {
+                // Step 5 (SMS Permissions): Animated SMS speech bubble
+                paint.setStyle(Paint.Style.FILL);
+                paint.setShader(new LinearGradient(cx - unit, cy - unit, cx + unit, cy + unit,
+                        primaryColor, secondaryColor, Shader.TileMode.CLAMP));
+                RectF bubble = new RectF(cx - unit * 0.92f, cy - unit * 0.68f, cx + unit * 0.92f, cy + unit * 0.48f);
+                canvas.drawRoundRect(bubble, unit * 0.30f, unit * 0.30f, paint);
+                Path tail = new Path();
+                tail.moveTo(cx - unit * 0.40f, cy + unit * 0.44f);
+                tail.lineTo(cx - unit * 0.68f, cy + unit * 0.80f);
+                tail.lineTo(cx - unit * 0.08f, cy + unit * 0.44f);
+                tail.close();
+                canvas.drawPath(tail, paint);
+                paint.setShader(null);
+                paint.setColor(Color.WHITE);
+                for (int i = -1; i <= 1; i++) {
+                    float dist = Math.abs(phase * 2f - (i + 1));
+                    int alpha = (int) Math.max(110, 255 - dist * 110);
+                    paint.setColor(Color.argb(alpha, 255, 255, 255));
+                    canvas.drawCircle(cx + i * unit * 0.34f, cy - unit * 0.10f, unit * 0.10f, paint);
+                }
+            } else {
+                // Done Celebration: Mint Green Checkmark
+                paint.setStyle(Paint.Style.FILL);
+                paint.setShader(new LinearGradient(cx - unit, cy - unit, cx + unit, cy + unit,
+                        primaryColor, secondaryColor, Shader.TileMode.CLAMP));
+                canvas.drawCircle(cx, cy, unit * 0.88f, paint);
+                paint.setShader(null);
+                paint.setColor(Color.WHITE);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                paint.setStrokeJoin(Paint.Join.ROUND);
+                paint.setStrokeWidth(unit * 0.15f);
+                canvas.drawLine(cx - unit * 0.36f, cy + unit * 0.04f, cx - unit * 0.08f, cy + unit * 0.34f, paint);
+                canvas.drawLine(cx - unit * 0.08f, cy + unit * 0.34f, cx + unit * 0.42f, cy - unit * 0.26f, paint);
+            }
+        }
+
+        private void drawPhone(Canvas canvas, float cx, float cy, float pw, float ph, int color, boolean hasIsland) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(color);
+            RectF body = new RectF(cx - pw / 2f, cy - ph / 2f, cx + pw / 2f, cy + ph / 2f);
+            canvas.drawRoundRect(body, pw * 0.22f, pw * 0.22f, paint);
+            paint.setColor(dark ? Color.rgb(18, 25, 38) : Color.rgb(248, 250, 252));
+            RectF screen = new RectF(body.left + pw * 0.10f, body.top + pw * 0.12f,
+                    body.right - pw * 0.10f, body.bottom - pw * 0.12f);
+            canvas.drawRoundRect(screen, pw * 0.14f, pw * 0.14f, paint);
+            if (hasIsland) {
+                paint.setColor(Color.rgb(15, 23, 42));
+                canvas.drawRoundRect(new RectF(cx - pw * 0.18f, screen.top + pw * 0.08f,
+                        cx + pw * 0.18f, screen.top + pw * 0.18f), pw * 0.05f, pw * 0.05f, paint);
             }
         }
     }

@@ -82,6 +82,7 @@ public final class MainActivity extends Activity {
     private static int SURFACE_HIGH = Color.rgb(234, 239, 255);
     private static int BORDER = Color.rgb(214, 221, 241);
     private static int PRIMARY = Color.rgb(20, 157, 111);
+    private static int SUCCESS = Color.rgb(16, 185, 129);
     private static int CYAN = Color.rgb(0, 141, 166);
     private static int BLUE = Color.rgb(47, 128, 237);
     private static int TEXT = Color.rgb(30, 39, 66);
@@ -102,6 +103,7 @@ public final class MainActivity extends Activity {
         SURFACE_HIGH = dark ? Color.rgb(28, 28, 28) : Color.rgb(234, 239, 255);
         BORDER = dark ? Color.rgb(55, 55, 55) : Color.rgb(214, 221, 241);
         PRIMARY = dark ? Color.rgb(57, 211, 156) : Color.rgb(20, 157, 111);
+        SUCCESS = dark ? Color.rgb(52, 211, 153) : Color.rgb(16, 185, 129);
         CYAN = dark ? Color.rgb(78, 211, 231) : Color.rgb(0, 141, 166);
         BLUE = dark ? Color.rgb(126, 174, 255) : Color.rgb(47, 128, 237);
         TEXT = dark ? Color.rgb(239, 244, 255) : Color.rgb(30, 39, 66);
@@ -248,7 +250,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        applyAppearance(getSharedPreferences(THEME_PREFS, MODE_PRIVATE).getBoolean("dark", false));
+        applyAppearance(getSharedPreferences(THEME_PREFS, MODE_PRIVATE).getBoolean("dark", true));
         AppLocalization.initialize(this);
         try {
             vazirRegular = Typeface.createFromAsset(getAssets(), "fonts/Vazirmatn-Regular.ttf");
@@ -288,6 +290,12 @@ public final class MainActivity extends Activity {
         }
         refreshStatus();
         refreshAgent();
+        if (wizardOverlay == null) {
+            requestCoreRuntimePermissions();
+        }
+    }
+
+    private void requestCoreRuntimePermissions() {
 		String[] missingPermissions = RuntimePermissionPolicy.missingPermissions(
 				Build.VERSION.SDK_INT,
 				checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED,
@@ -311,6 +319,14 @@ public final class MainActivity extends Activity {
 	@Override public void onRequestPermissionsResult(
 			int requestCode, String[] permissions, int[] grantResults) {
 		super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+		if (wizardOverlay != null) {
+			if (requestCode == 101) {
+				startSMSInboxBaselineIfAuthorized();
+				if (hasVoBLEPermissions()) com.itamas.voble.VoBLEGatewayService.start(this);
+			}
+			wizardOverlay.refreshLiveState();
+			return;
+		}
 		if (requestCode == 101) requestOptionalSMSPermission();
 		if (requestCode == 101 && hasVoBLEPermissions()) {
 			com.itamas.voble.VoBLEGatewayService.start(this);
@@ -1300,6 +1316,7 @@ public final class MainActivity extends Activity {
     private View callsPage() {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(darkMode ? Color.BLACK : Color.WHITE);
+        root.setPadding(0, 0, 0, dp(86));
         root.addView(phonePageMenu(), new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.TOP | Gravity.END));
         LinearLayout dialCard = column(0);
         dialCard.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -1998,6 +2015,7 @@ public final class MainActivity extends Activity {
             shellRoot.removeView(wizardOverlay);
             wizardOverlay = null;
         }
+        if (bottomBar != null) bottomBar.setVisibility(View.GONE);
         wizardOverlay = new SetupWizardOverlay(this, new SetupWizardOverlay.Host() {
             @Override public boolean isDarkMode() { return darkMode; }
             @Override public Typeface regularFont() { return uiTypeface(false); }
@@ -2007,48 +2025,88 @@ public final class MainActivity extends Activity {
                     case 0:
                         return checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
                                 && checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+                                && (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
                                 && (Build.VERSION.SDK_INT < 31 || hasVoBLEPermissions());
-                    case 1: {
-                        android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
-                        return pm == null || pm.isIgnoringBatteryOptimizations(getPackageName());
-                    }
-                    case 2: {
-                        android.telecom.TelecomManager tm = getSystemService(android.telecom.TelecomManager.class);
-                        return tm != null && getPackageName().equals(tm.getDefaultDialerPackage());
-                    }
-                    case 3:
+                    case 1:
                         return ShizukuBridgeManager.get(MainActivity.this).bridgeRunning();
-                    case 4:
-                        return com.itamas.voble.VoBLEGatewayService.hasStoredCredential(MainActivity.this)
-                                || com.itamas.voble.VoBLEGatewayService.isAuthenticated();
+                    case 2:
+                        return dialerRoleHeld();
+                    case 3:
+                        return checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+                                && checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+                                && checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED;
                     default:
                         return false;
                 }
             }
             @Override public void performStepAction(int stepIndex) {
                 switch (stepIndex) {
-                    case 0:
-                        openGuideStep(0);
+                    case 0: {
+                        java.util.ArrayList<String> req = new java.util.ArrayList<>();
+                        String[] core = {
+                                Manifest.permission.CALL_PHONE,
+                                Manifest.permission.READ_PHONE_STATE,
+                                Manifest.permission.READ_PHONE_NUMBERS,
+                                Manifest.permission.READ_CONTACTS
+                        };
+                        for (String p : core) {
+                            if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) req.add(p);
+                        }
+                        if (Build.VERSION.SDK_INT >= 33
+                                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                            req.add(Manifest.permission.POST_NOTIFICATIONS);
+                        }
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)
+                                req.add(Manifest.permission.BLUETOOTH_CONNECT);
+                            if (checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) != PackageManager.PERMISSION_GRANTED)
+                                req.add(Manifest.permission.BLUETOOTH_ADVERTISE);
+                        }
+                        if (!req.isEmpty()) {
+                            requestPermissions(req.toArray(new String[0]), 101);
+                        } else if (wizardOverlay != null) {
+                            wizardOverlay.refreshLiveState();
+                        }
                         break;
-                    case 1:
+                    }
+                    case 1: {
+                        // Launch Wireless Debugging pairing directly WITHOUT leaving the wizard.
+                        // DirectBridgeMain auto-grants ACCESS_RESTRICTED_SETTINGS and DirectPairingService returns here.
                         try {
-                            android.content.Intent i = new android.content.Intent(
-                                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                    android.net.Uri.parse("package:" + getPackageName()));
-                            startActivity(i);
-                        } catch (Exception ignored) { openGuideStep(0); }
+                            android.content.Intent svc = new android.content.Intent(MainActivity.this, DirectPairingService.class)
+                                    .setAction(DirectPairingService.BEGIN);
+                            if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc);
+                            else startService(svc);
+                        } catch (Exception ignored) { }
+                        try {
+                            startActivity(new android.content.Intent(
+                                    android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
+                        } catch (Exception fallback) {
+                            try {
+                                startActivity(new android.content.Intent(android.provider.Settings.ACTION_SETTINGS));
+                            } catch (Exception ignored) { }
+                        }
                         break;
+                    }
                     case 2:
-                        openGuideStep(1);
+                        requestDialerRole();
                         break;
-                    case 3:
-                        dismissSetupWizard();
-                        openGuideStep(2);
+                    case 3: {
+                        java.util.ArrayList<String> smsReq = new java.util.ArrayList<>();
+                        for (String p : new String[]{
+                                Manifest.permission.SEND_SMS,
+                                Manifest.permission.RECEIVE_SMS,
+                                Manifest.permission.READ_SMS
+                        }) {
+                            if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) smsReq.add(p);
+                        }
+                        if (!smsReq.isEmpty()) {
+                            requestPermissions(smsReq.toArray(new String[0]), 101);
+                        } else if (wizardOverlay != null) {
+                            wizardOverlay.refreshLiveState();
+                        }
                         break;
-                    case 4:
-                        dismissSetupWizard();
-                        openVoBLEAuthenticationPage();
-                        break;
+                    }
                 }
             }
             @Override public void onLanguageToggled() {
@@ -2062,6 +2120,7 @@ public final class MainActivity extends Activity {
                 dismissSetupWizard();
             }
         }, startInSteps);
+        wizardOverlay.setElevation(dp(24));
         shellRoot.addView(wizardOverlay, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
@@ -2071,11 +2130,12 @@ public final class MainActivity extends Activity {
             shellRoot.removeView(wizardOverlay);
             wizardOverlay = null;
         }
+        if (bottomBar != null) bottomBar.setVisibility(View.VISIBLE);
     }
 
     private void setupGuide(LinearLayout root, boolean standalone) {
         boolean fa = AppLocalization.isPersian();
-        TextView wizardLaunch = primaryButton(fa ? "اجرای راهنمای گام‌به‌گام (انیمیشنی)" : "Start Interactive Setup Guide", PRIMARY);
+        TextView wizardLaunch = primaryButton(fa ? "اجرای راهنمای گام‌به‌گام" : "Start Setup Guide", PRIMARY);
         wizardLaunch.setOnClickListener(v -> showSetupWizard(true));
         root.addView(wizardLaunch, matchWithTop(8));
         String[] titles = fa ? new String[]{"۱. مجوزهای اندروید", "۲. برنامه پیش‌فرض تماس و سیم‌کارت",
@@ -2766,7 +2826,7 @@ public final class MainActivity extends Activity {
     }
 
     private void continueStartupSetup() {
-        if (isFinishing() || isDestroyed() || startupSetupInFlight) return;
+        if (wizardOverlay != null || isFinishing() || isDestroyed() || startupSetupInFlight) return;
         startupSetupPending = true;
         if (!resumed) return;
         if (appUpdates.showStartupNotes(this::continueStartupSetup)) return;
@@ -2935,6 +2995,11 @@ public final class MainActivity extends Activity {
     }
 
     private void continueAfterSystemRoleRequest() {
+        if (wizardOverlay != null) {
+            startupSetupInFlight = false;
+            wizardOverlay.refreshLiveState();
+            return;
+        }
         if (dialerRoleHeld()) {
             startupSetupInFlight = false;
             startupSetupPending = true;
@@ -3713,7 +3778,7 @@ public final class MainActivity extends Activity {
     private LinearLayout pageRoot() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(18), dp(20), dp(18), dp(30));
+        root.setPadding(dp(18), dp(20), dp(18), dp(104));
         root.setLayoutDirection(AppLocalization.isPersian() ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         root.setBackgroundColor(BG);
         return root;
@@ -3747,7 +3812,7 @@ public final class MainActivity extends Activity {
                     root.removeViewAt(0);
                     fixed.addView(header);
                 }
-                root.setPadding(dp(18), dp(12), dp(18), dp(30));
+                root.setPadding(dp(18), dp(12), dp(18), dp(104));
                 shell.addView(fixed);
                 scroll.addView(root, new ScrollView.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));

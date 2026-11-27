@@ -212,6 +212,7 @@ extension VoBLERadioController: @preconcurrency CBCentralManagerDelegate {
         if central.state == .poweredOn { onPoweredOn?() }
     }
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+        enabled = true
         let peripherals = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
         restore(peripheralIDs: peripherals.map(\.identifier))
         for peripheral in peripherals {
@@ -263,6 +264,7 @@ extension VoBLERadioController {
                 let manager = VoBLEAccessorySetupManager()
                 manager.onAuthorizedPeripheral = { [weak self] id in
                     guard let self else { return }
+                    self.enabled = true
                     self.io.start(delegate: self)
                     self.onAccessoryAuthorized?(id)
                     if self.io.poweredOn {
@@ -330,6 +332,7 @@ private final class VoBLEAccessorySetupManager {
     private func presentPickerNow(completion: ((Error?) -> Void)?) {
         let descriptor = ASDiscoveryDescriptor()
         descriptor.bluetoothServiceUUID = VoBLECentralController.serviceUUID
+        descriptor.supportedOptions = .bluetoothPairingLE
         let image = Self.renderedPickerImage()
         let item = ASPickerDisplayItem(name: "iTamas", productImage: image, descriptor: descriptor)
         session.showPicker(for: [item]) { error in

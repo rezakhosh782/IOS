@@ -112,9 +112,10 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
             }
         }
         self.radio.onRestored = { [weak self] id in
-            guard let self, self.isKnown(id) else { return }
-            // The radio forwards the actual OS peripheral immediately after
-            // this callback; cached IDs alone never mark a session ready.
+            guard let self else { return }
+            self.enabled = true
+            if self.selectedPeripheralID == nil { self.selectedPeripheralID = id }
+            // Always adopt OS-restored peripherals (including AccessorySetupKit-authorized ones).
             self.prepare(peripheralID: id).central.start()
         }
     }

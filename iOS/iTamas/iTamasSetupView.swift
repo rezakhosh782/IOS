@@ -2654,7 +2654,9 @@ struct AndroidSIMNetworkSettings: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(dashboardText("Preferred Network", "نوع شبکهٔ ترجیحی"))
                                 .font(.body)
-                            if let mode = liveSlot.networkMode, !mode.isEmpty {
+                            let shownMode = AndroidSIMPreferredNetworkView.savedPreferredNetwork(for: liveSlot)
+                                ?? liveSlot.networkMode
+                            if let mode = shownMode, !mode.isEmpty {
                                 Text(mode)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -2691,14 +2693,19 @@ private struct AndroidSIMPreferredNetworkView: View {
     @State private var working = false
     @State private var status: String?
 
-    private static func preferredNetworkKey(subID: Int?) -> String {
+    static func preferredNetworkKey(subID: Int?) -> String {
         "itamas.preferred_network.\(subID ?? -1)"
+    }
+
+    static func savedPreferredNetwork(for slot: AndroidSIMSlot) -> String? {
+        let saved = UserDefaults.standard.string(forKey: preferredNetworkKey(subID: slot.subID))
+        return (saved?.isEmpty == false) ? saved : nil
     }
 
     init(slot: AndroidSIMSlot) {
         self.slot = slot
-        let saved = UserDefaults.standard.string(forKey: Self.preferredNetworkKey(subID: slot.subID))
-        _selectedNetwork = State(initialValue: (saved?.isEmpty == false ? saved! : (slot.networkMode ?? "")))
+        let saved = Self.savedPreferredNetwork(for: slot)
+        _selectedNetwork = State(initialValue: saved ?? (slot.networkMode ?? ""))
     }
 
     var body: some View {
@@ -2712,14 +2719,13 @@ private struct AndroidSIMPreferredNetworkView: View {
                             Text(mode.uppercased())
                                 .foregroundStyle(.primary)
                             Spacer()
-                            let current = selectedNetwork.uppercased()
-                            let selected = mode == "5g" ? (current.contains("NR") || current.contains("5G"))
-                                : mode == "lte" ? ((current.contains("LTE") || current.contains("4G")) && !current.contains("5G") && !current.contains("NR"))
-                                : ["3G", "UMTS", "HSPA", "HSDPA", "HSUPA", "WCDMA"].contains { current.contains($0) }
-                            if selected {
-                                Image(systemName: "checkmark").foregroundStyle(.blue)
+                            if isSelected(mode) {
+                                Image(systemName: "checkmark")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(.blue)
                             }
                         }
+                        .contentShape(Rectangle())
                     }
                     .disabled(working || slot.subID == nil)
                 }
@@ -2732,15 +2738,31 @@ private struct AndroidSIMPreferredNetworkView: View {
         }
         .navigationTitle(dashboardText("Preferred Network", "نوع شبکهٔ ترجیحی"))
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if let saved = Self.savedPreferredNetwork(for: slot) {
+                selectedNetwork = saved
+            }
+        }
+    }
+
+    private func isSelected(_ mode: String) -> Bool {
+        let current = selectedNetwork.uppercased()
+        if mode == "5g" { return current.contains("NR") || current.contains("5G") }
+        if mode == "lte" { return (current.contains("LTE") || current.contains("4G")) && !current.contains("5G") && !current.contains("NR") }
+        return ["3G", "UMTS", "HSPA", "HSDPA", "HSUPA", "WCDMA"].contains { current.contains($0) }
     }
 
     private func applyNetwork(_ mode: String) {
+        let target = mode == "5g" ? "5G" : mode.uppercased()
+        let previous = selectedNetwork
+        // Optimistically update the checkmark and persisted preference immediately on iPhone.
+        selectedNetwork = target
+        UserDefaults.standard.set(target, forKey: Self.preferredNetworkKey(subID: slot.subID))
         working = true
         status = nil
-        Task {
+        Task { @MainActor in
             do {
                 _ = try await model.androidNetworkCommand("network_set", slot: slot, value: mode)
-                let target = mode == "5g" ? "5G" : mode.uppercased()
                 selectedNetwork = target
                 UserDefaults.standard.set(target, forKey: Self.preferredNetworkKey(subID: slot.subID))
                 if let agentID = model.currentAndroidAgent?.id,
@@ -2752,7 +2774,14 @@ private struct AndroidSIMPreferredNetworkView: View {
                 }
                 status = dashboardText("Applied on Android", "روی اندروید اعمال شد")
             } catch {
-                status = error.localizedDescription
+                // Keep the selected target if Android already applied it but timed out on reply;
+                // only revert on explicit non-timeout failure.
+                let msg = error.localizedDescription
+                if msg.localizedCaseInsensitiveContains("connect") {
+                    selectedNetwork = previous
+                    UserDefaults.standard.set(previous, forKey: Self.preferredNetworkKey(subID: slot.subID))
+                }
+                status = msg
             }
             working = false
         }

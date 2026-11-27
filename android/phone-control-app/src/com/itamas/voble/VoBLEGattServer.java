@@ -394,28 +394,28 @@ public final class VoBLEGattServer implements AutoCloseable {
         BluetoothGattCharacteristic capability = characteristic(
                 CAPABILITY_UUID, BluetoothGattCharacteristic.PROPERTY_READ
                         | BluetoothGattCharacteristic.PROPERTY_NOTIFY,
-                BluetoothGattCharacteristic.PERMISSION_READ, true);
+                BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED, true);
         capability.setValue("VoBLE/1;g711;control-auth-required".getBytes(StandardCharsets.UTF_8));
         pairing = characteristic(PAIRING_UUID,
                 BluetoothGattCharacteristic.PROPERTY_WRITE
                         | BluetoothGattCharacteristic.PROPERTY_INDICATE,
-                BluetoothGattCharacteristic.PERMISSION_WRITE, true);
+                BluetoothGattCharacteristic.PERMISSION_WRITE_ENCRYPTED, true);
         BluetoothGattCharacteristic controlRx = characteristic(
                 CONTROL_RX_UUID, BluetoothGattCharacteristic.PROPERTY_WRITE,
-                BluetoothGattCharacteristic.PERMISSION_WRITE, false);
+                BluetoothGattCharacteristic.PERMISSION_WRITE_ENCRYPTED, false);
         controlTx = characteristic(CONTROL_TX_UUID,
                 BluetoothGattCharacteristic.PROPERTY_INDICATE,
-                BluetoothGattCharacteristic.PERMISSION_READ, true);
+                BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED, true);
         BluetoothGattCharacteristic audioUplink = characteristic(
                 AUDIO_UPLINK_UUID, BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
-                BluetoothGattCharacteristic.PERMISSION_WRITE, false);
+                BluetoothGattCharacteristic.PERMISSION_WRITE_ENCRYPTED, false);
         audioDownlink = characteristic(AUDIO_DOWNLINK_UUID,
                 BluetoothGattCharacteristic.PROPERTY_NOTIFY,
-                BluetoothGattCharacteristic.PERMISSION_READ, true);
+                BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED, true);
         diagnostics = characteristic(DIAGNOSTICS_UUID,
                 BluetoothGattCharacteristic.PROPERTY_READ
                         | BluetoothGattCharacteristic.PROPERTY_NOTIFY,
-                BluetoothGattCharacteristic.PERMISSION_READ, true);
+                BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED, true);
         diagnostics.setValue("idle".getBytes(StandardCharsets.UTF_8));
         service.addCharacteristic(capability);
         service.addCharacteristic(pairing);
@@ -431,7 +431,7 @@ public final class VoBLEGattServer implements AutoCloseable {
             UUID uuid, int properties, int permissions, boolean cccd) {
         BluetoothGattCharacteristic value = new BluetoothGattCharacteristic(uuid, properties, permissions);
         if (cccd) value.addDescriptor(new BluetoothGattDescriptor(
-                CCCD_UUID, BluetoothGattDescriptor.PERMISSION_READ | BluetoothGattDescriptor.PERMISSION_WRITE));
+                CCCD_UUID, BluetoothGattDescriptor.PERMISSION_READ_ENCRYPTED | BluetoothGattDescriptor.PERMISSION_WRITE_ENCRYPTED));
         return value;
     }
 

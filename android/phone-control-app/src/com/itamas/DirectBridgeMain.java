@@ -26,6 +26,10 @@ public final class DirectBridgeMain {
             String token = input.readLine();
             if (token == null || !token.matches("[0-9a-f]{48}")) throw new SecurityException("Invalid token");
             retirePreviousDirectOwner(args[0]);
+            try {
+                new ProcessBuilder("cmd", "appops", "set", args[0], "ACCESS_RESTRICTED_SETTINGS", "allow")
+                        .redirectErrorStream(true).start().waitFor();
+            } catch (Throwable ignored) { }
             System.setProperty("itamas.direct.audio", "true");
             service = new ShizukuBridgeUserService(RootBridgeMain.appContext(args[0]));
             ShizukuBridgeUserService active = service;
