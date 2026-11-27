@@ -2759,6 +2759,52 @@ private struct AndroidSIMPreferredNetworkView: View {
     }
 }
 
+private struct APNProfile: Identifiable, Codable, Equatable {
+    var id: String = ""
+    var name: String = ""
+    var apn: String = ""
+    var proxy: String = ""
+    var port: String = ""
+    var user: String = ""
+    var password: String = ""
+    var mmsc: String = ""
+    var type: String = ""
+    var protocolName: String = ""
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, apn, proxy, port, user, password, mmsc, type
+        case protocolName = "protocol"
+    }
+
+    init(id: String = "", name: String = "", apn: String = "", proxy: String = "", port: String = "",
+         user: String = "", password: String = "", mmsc: String = "", type: String = "", protocolName: String = "") {
+        self.id = id
+        self.name = name
+        self.apn = apn
+        self.proxy = proxy
+        self.port = port
+        self.user = user
+        self.password = password
+        self.mmsc = mmsc
+        self.type = type
+        self.protocolName = protocolName
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(String.self, forKey: .id)) ?? UUID().uuidString
+        name = (try? c.decode(String.self, forKey: .name)) ?? ""
+        apn = (try? c.decode(String.self, forKey: .apn)) ?? ""
+        proxy = (try? c.decode(String.self, forKey: .proxy)) ?? ""
+        port = (try? c.decode(String.self, forKey: .port)) ?? ""
+        user = (try? c.decode(String.self, forKey: .user)) ?? ""
+        password = (try? c.decode(String.self, forKey: .password)) ?? ""
+        mmsc = (try? c.decode(String.self, forKey: .mmsc)) ?? ""
+        type = (try? c.decode(String.self, forKey: .type)) ?? ""
+        protocolName = (try? c.decode(String.self, forKey: .protocolName)) ?? ""
+    }
+}
+
 private struct AndroidSIMAPNListView: View {
     @EnvironmentObject private var model: AppModel
     let slot: AndroidSIMSlot
