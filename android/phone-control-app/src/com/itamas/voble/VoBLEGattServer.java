@@ -152,10 +152,12 @@ public final class VoBLEGattServer implements AutoCloseable {
         AdvertiseSettings settings = new AdvertiseSettings.Builder()
                 .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
                 .setConnectable(true).setTimeout(0).setTxPowerLevel(
-                        AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM).build();
+                        AdvertiseSettings.ADVERTISE_TX_POWER_HIGH).build();
         AdvertiseData data = new AdvertiseData.Builder()
-                .setIncludeDeviceName(includeAdvertisedName)
+                .setIncludeDeviceName(false)
                 .addServiceUuid(new ParcelUuid(SERVICE_UUID)).build();
+        AdvertiseData scanResponse = new AdvertiseData.Builder()
+                .setIncludeDeviceName(includeAdvertisedName).build();
         advertiseCallback = new AdvertiseCallback() {
             @Override public void onStartSuccess(AdvertiseSettings ignored) {
                 if (isCurrent(token)) {
@@ -187,7 +189,7 @@ public final class VoBLEGattServer implements AutoCloseable {
             // Keep the original AirSIM advertisement: the service UUID is enough
             // for iOS discovery, and a second 128-bit service-data field can
             // cause advertising to fail on controllers with a small payload.
-            adapter.getBluetoothLeAdvertiser().startAdvertising(settings, data, advertiseCallback);
+            adapter.getBluetoothLeAdvertiser().startAdvertising(settings, data, scanResponse, advertiseCallback);
         } catch (RuntimeException error) {
             com.itamas.BridgeLog.info("voble_gatt_advertising_exception type=" + error.getClass().getSimpleName());
             failStart(-4);
