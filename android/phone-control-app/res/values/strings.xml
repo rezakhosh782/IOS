@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sms_accessibility_description">Only in  iTamas Identify Xiaomi’s send confirmation popup window when sending SMS and click “Send”. No text message content will be read or saved.</string>
+</resources>

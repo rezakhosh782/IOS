@@ -1,0 +1,130 @@
+package com.itamas;
+
+import android.app.*;
+import android.content.Intent;
+import android.os.*;
+
+/** Persistent foreground pairing session: reply to the notification while Settings is open. */
+public final class DirectPairingService extends Service {
+    static final String BEGIN = "com.itamas.adb.BEGIN", REPLY = "com.itamas.adb.REPLY", CANCEL = "com.itamas.adb.CANCEL";
+    private static final String CHANNEL = "direct_adb_pairing", CODE = "pairing_code";
+    private static final int ID = 7412;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private boolean busy, connecting, completed;
+    private Thread discovery;
+    private long deadline;
+    private String currentSession;
+    private static String t(String s) { return AppLocalization.t(s); }
+    @Override public IBinder onBind(Intent intent) { return null; }
+    @Override public void onCreate() {
+        super.onCreate();
+        getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(
+                CHANNEL, t("Wireless debugging pairing"), NotificationManager.IMPORTANCE_HIGH));
+    }
+    @Override public int onStartCommand(Intent intent, int flags, int id) {
+        if (intent == null) { stopSelf(); return START_NOT_STICKY; }
+        String action = intent.getAction();
+        if (CANCEL.equals(action)) {
+            getSharedPreferences("direct_adb", MODE_PRIVATE).edit()
+                    .putBoolean("pairing_in_progress", false).apply();
+            ShizukuBridgeManager.get(this).cancelDirectPairing();
+            stopSelf(); return START_NOT_STICKY;
+        }
+        if (BEGIN.equals(action)) {
+            getSharedPreferences("direct_adb", MODE_PRIVATE).edit()
+                    .putBoolean("pairing_in_progress", true).apply();
+            ShizukuBridgeManager.get(this).cancelDirectPairing();
+            currentSession = java.util.UUID.randomUUID().toString(); busy = false; connecting = false; completed = false;
+            startForeground(ID, notification("Searching for pairing service", true, true));
+            handler.removeCallbacksAndMessages(null);
+            if (discovery != null) discovery.interrupt();
+            String session = currentSession;
+            discovery = new Thread(() -> {
+                while (!Thread.currentThread().isInterrupted()) {
+                    try {
+                        LocalAdbDiscovery.find(this, true, 30000);
+                        handler.post(() -> {
+                            if (session.equals(currentSession) && !busy && !connecting)
+                                getSystemService(NotificationManager.class).notify(ID,
+                                    notification("Pairing service found", true, true));
+                        });
+                        return;
+                    } catch (InterruptedException cancelled) { return; }
+                    catch (Exception unavailable) {
+                        try { Thread.sleep(1500); } catch (InterruptedException cancelled) { return; }
+                    }
+                }
+            }, "Pairing discovery");
+            discovery.start();
+        } else if (REPLY.equals(action) && currentSession != null && !busy
+                && currentSession.equals(intent.getStringExtra("session"))) {
+            Bundle reply = RemoteInput.getResultsFromIntent(intent);
+            CharSequence code = reply == null ? null : reply.getCharSequence(CODE);
+            if (PairingCode.normalize(code == null ? null : code.toString()) == null) {
+                update("Enter the six-digit pairing code", true, true); return START_NOT_STICKY;
+            }
+            busy = true; deadline = SystemClock.elapsedRealtime() + 180000;
+            update("Finding this phone and pairing…", false, true);
+            ShizukuBridgeManager.get(this).pairDirectCode(code.toString(), message -> {
+                busy = false;
+                if (message.equals("Paired. Connecting automatically…")) {
+                    connecting = true; update(message, false, true); handler.post(checkConnection);
+                } else update(message, true, true);
+            });
+        }
+        return START_NOT_STICKY;
+    }
+    private final Runnable checkConnection = new Runnable() { public void run() {
+        if (!connecting) return;
+        ShizukuBridgeManager bridge = ShizukuBridgeManager.get(DirectPairingService.this);
+        if (bridge.privilegeConnected() && bridge.bridgeRunning()) { finish("Direct audio service connected"); return; }
+        if (SystemClock.elapsedRealtime() >= deadline) { finish("Paired, but the audio service did not start. Check diagnostics in iTamas."); return; }
+        handler.postDelayed(this, 1000);
+    }};
+    private void finish(String message) {
+        completed = true; connecting = false;
+        getSharedPreferences("direct_adb", MODE_PRIVATE).edit()
+                .putBoolean("pairing_in_progress", false).apply();
+        update(message, false, false); stopForeground(STOP_FOREGROUND_DETACH); stopSelf();
+    }
+    private void update(String message, boolean input, boolean ongoing) {
+        getSystemService(NotificationManager.class).notify(ID, notification(message, input, ongoing));
+    }
+    private Notification notification(String message, boolean input, boolean ongoing) {
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(getResources().getIdentifier("itamas_notification", "drawable", getPackageName()))
+                .setContentTitle("iTamas · " + t("Wireless debugging pairing"))
+                .setContentText(t(message)).setStyle(new Notification.BigTextStyle().bigText(t(message)))
+                .setOngoing(ongoing).setOnlyAlertOnce(!message.equals("Pairing service found")).setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setCategory(Notification.CATEGORY_SERVICE);
+        if (Build.VERSION.SDK_INT >= 31) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        }
+        if (!ongoing) {
+        Intent open = new Intent(this, MainActivity.class);
+        builder.setContentIntent(PendingIntent.getActivity(this, ID, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+        }
+        if (input) {
+            Intent reply = new Intent(this, DirectPairingService.class).setAction(REPLY).putExtra("session", currentSession);
+            PendingIntent pending = PendingIntent.getService(this, ID, reply, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+            builder.addAction(new Notification.Action.Builder(null, t("Enter pairing code"), pending)
+                    .addRemoteInput(new RemoteInput.Builder(CODE).setLabel(t("Six-digit pairing code")).build()).build());
+        }
+        if (ongoing) builder.addAction(new Notification.Action.Builder(null, t("Cancel"), PendingIntent.getService(this,
+                ID + 1, new Intent(this, DirectPairingService.class).setAction(CANCEL),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build());
+        return builder.build();
+    }
+    @Override public void onDestroy() {
+        if (!completed) {
+            getSharedPreferences("direct_adb", MODE_PRIVATE).edit()
+                    .putBoolean("pairing_in_progress", false).apply();
+        }
+        currentSession = null;
+        if (discovery != null) discovery.interrupt();
+        handler.removeCallbacksAndMessages(null);
+        ShizukuBridgeManager.get(this).cancelDirectPairing();
+        if (!completed) getSystemService(NotificationManager.class).cancel(ID);
+        super.onDestroy();
+    }
+}
