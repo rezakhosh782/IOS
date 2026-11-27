@@ -479,6 +479,19 @@ public final class VoBLEGattServer implements AutoCloseable {
                     // onMtuChanged callback. Retain its last negotiated value for
                     // this peer instead of treating a reconnect as MTU 23.
                     negotiatedMtus.putIfAbsent(id, 23);
+                    // Trigger native OS-level Bluetooth LE Pairing (Bonding) just like SimBridge
+                    // so iOS bonds the peripheral in bluetoothd and keeps the link alive & wakeable.
+                    try {
+                        int bondState = device.getBondState();
+                        if (bondState == BluetoothDevice.BOND_NONE) {
+                            boolean started = device.createBond();
+                            com.itamas.BridgeLog.info("voble_gatt_create_bond started=" + started);
+                        } else {
+                            com.itamas.BridgeLog.info("voble_gatt_bond_state=" + bondState);
+                        }
+                    } catch (Throwable bondErr) {
+                        com.itamas.BridgeLog.error("voble_gatt_create_bond_failed", bondErr);
+                    }
                 } else if (newState == android.bluetooth.BluetoothProfile.STATE_DISCONNECTED) {
                     if (devices.remove(id) == null) return;
                     outbound.remove(id);
@@ -499,10 +512,29 @@ public final class VoBLEGattServer implements AutoCloseable {
             negotiatedMtus.put(device.getAddress(), Math.max(23, mtu));
         }
 
+        @SuppressLint("MissingPermission")
+        private boolean ensureBondedOrChallenge(BluetoothDevice device, int requestId, int offset, boolean responseNeeded) {
+            try {
+                int bond = device.getBondState();
+                if (bond == BluetoothDevice.BOND_BONDED) return true;
+                if (bond == BluetoothDevice.BOND_NONE) {
+                    device.createBond();
+                }
+                if (responseNeeded) {
+                    server.sendResponse(device, requestId, BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION, offset, null);
+                }
+                com.itamas.BridgeLog.info("voble_gatt_bond_challenge state=" + bond);
+                return false;
+            } catch (Throwable ignored) {
+                return true;
+            }
+        }
+
         @Override @SuppressLint("MissingPermission") public void onCharacteristicReadRequest(
                 BluetoothDevice device, int requestId, int offset,
                 BluetoothGattCharacteristic characteristic) {
             if (!isCurrent(token)) return;
+            if (!ensureBondedOrChallenge(device, requestId, offset, true)) return;
             byte[] value = characteristic.getValue();
             if (value == null) value = new byte[0];
             if (offset < 0 || offset > value.length) {
@@ -518,6 +550,7 @@ public final class VoBLEGattServer implements AutoCloseable {
                 boolean preparedWrite, boolean responseNeeded, int offset, byte[] value) {
             synchronized (VoBLEGattServer.this) {
                 if (!isCurrent(token)) return;
+                if (!ensureBondedOrChallenge(device, requestId, offset, responseNeeded)) return;
                 int status = preparedWrite || offset != 0 || value == null
                         ? BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED : BluetoothGatt.GATT_SUCCESS;
                 if (status == BluetoothGatt.GATT_SUCCESS) {
@@ -581,6 +614,7 @@ public final class VoBLEGattServer implements AutoCloseable {
                 boolean preparedWrite, boolean responseNeeded, int offset, byte[] value) {
             synchronized (VoBLEGattServer.this) {
                 if (!isCurrent(token)) return;
+                if (!ensureBondedOrChallenge(device, requestId, offset, responseNeeded)) return;
                 int status = preparedWrite || offset != 0 || !CCCD_UUID.equals(descriptor.getUuid())
                         ? BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED : BluetoothGatt.GATT_SUCCESS;
                 if (status == BluetoothGatt.GATT_SUCCESS) {

@@ -55,7 +55,7 @@ struct AgentVerboseRemoteEvent: Sendable {
 actor AgentVerboseTraceRecorder {
     static let preferenceKey = "agent_verbose_trace_enabled"
     static let shared = AgentVerboseTraceRecorder(
-        initiallyEnabled: UserDefaults.standard.bool(forKey: preferenceKey),
+        initiallyEnabled: (UserDefaults.standard.object(forKey: preferenceKey) as? Bool) ?? true,
         maxEntries: 1_200,
         persistenceURL: defaultPersistenceURL()
     )

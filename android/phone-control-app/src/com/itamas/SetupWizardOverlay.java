@@ -296,13 +296,13 @@ final class SetupWizardOverlay extends FrameLayout {
             };
             String[] bodiesFa = {
                     "ابتدا مجوزهای تلفن، وضعیت سیم‌کارت، مخاطبین، اعلان‌ها و بلوتوث را تأیید کنید.",
-                    "با زدن دکمه زیر، سرویس Wireless Debugging شروع شده و تنظیمات توسعه‌دهنده باز می‌شود. پس از وارد کردن کد ۶ رقمی در اعلان و اتصال، تنظیمات محدودشده (Allow restricted settings) به‌صورت خودکار فعال شده و به همین مرحله برمی‌گردید.",
+                    "با زدن دکمه زیر، سرویس Wireless Debugging شروع شده و تنظیمات توسعه‌دهنده باز می‌شود. پس از وارد کردن کد ۶ رقمی در اعلان و اتصال، به‌صورت خودکار به همین مرحله برمی‌گردید.",
                     "آی‌تماس را به‌عنوان برنامه پیش‌فرض تلفن انتخاب کنید تا پاسخ‌گویی و مدیریت تماس‌ها بدون اختلال انجام شود.",
                     "در آخرین مرحله، مجوز ارسال و دریافت پیامک (SMS) را تأیید کنید تا پیامک‌های این سیم‌کارت روی آیفون شما همگام‌سازی شوند."
             };
             String[] bodiesEn = {
                     "First allow Phone, SIM status, Contacts, Notifications, and Nearby Bluetooth permissions.",
-                    "Tapping below starts Wireless Debugging pairing and opens Developer Options. Once connected, Restricted Settings are enabled automatically and you return right here.",
+                    "Tapping below starts Wireless Debugging pairing and opens Developer Options. Once connected, you return right here automatically.",
                     "Set iTamas as the default phone app for seamless incoming and outgoing call control.",
                     "Finally, allow SMS permissions so texts on this SIM sync seamlessly with your iPhone."
             };
@@ -322,6 +322,32 @@ final class SetupWizardOverlay extends FrameLayout {
         titleView.setTypeface(host.boldFont());
         titleView.setGravity(Gravity.CENTER);
         box.addView(titleView);
+
+        if ((mode == 0 && index == 0) || (mode == 1 && index == 1)) {
+            TextView wifiNotice = new TextView(getContext());
+            wifiNotice.setText(mode == 0
+                    ? (fa
+                        ? "توجه: برای بار اول و جهت ایجاد پل صوتی و Wireless Debugging نیاز است به یک شبکه Wi-Fi متصل باشید؛ پس از آن دیگر نیازی به Wi-Fi نخواهد بود."
+                        : "Note: For the first-time setup of Call Audio Bridge and Wireless Debugging, you need to connect to a Wi-Fi network; after that, Wi-Fi is no longer required.")
+                    : (fa
+                        ? "برای انجام این مرحله برای فقط یک بار نیاز به اتصال به یک WiFi هست تا این مرحله انجام شود"
+                        : "For this step, connecting to a Wi-Fi network is required just once to complete setup."));
+            wifiNotice.setTextSize(13.5f);
+            wifiNotice.setTextColor(dark ? Color.rgb(250, 204, 21) : Color.rgb(180, 110, 0));
+            wifiNotice.setTypeface(host.boldFont());
+            wifiNotice.setGravity(Gravity.CENTER);
+            wifiNotice.setLineSpacing(dp(3), 1.0f);
+            wifiNotice.setPadding(dp(14), dp(10), dp(14), dp(10));
+            GradientDrawable noticeBg = new GradientDrawable();
+            noticeBg.setColor(dark ? Color.argb(38, 250, 204, 21) : Color.argb(26, 217, 119, 6));
+            noticeBg.setCornerRadius(dp(14));
+            noticeBg.setStroke(dp(1), dark ? Color.argb(95, 250, 204, 21) : Color.argb(85, 217, 119, 6));
+            wifiNotice.setBackground(noticeBg);
+            LinearLayout.LayoutParams noticeLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            noticeLp.topMargin = dp(12);
+            box.addView(wifiNotice, noticeLp);
+        }
 
         TextView bodyView = new TextView(getContext());
         bodyView.setText(body);

@@ -203,6 +203,21 @@ final class iTamasNotificationDelegate: NSObject, UIApplicationDelegate, @precon
         // Wake CoreBluetooth State Restoration & CallKit/SMS handlers immediately on cold
         // background launch (e.g. after app termination / OS relaunch for BLE events),
         // without waiting for SwiftUI RootView.onAppear.
+        let restoredIDs = (launchOptions?[.bluetoothCentrals] as? [String]) ?? []
+        let appStateName = UIApplication.shared.applicationState == .background ? "background"
+            : (UIApplication.shared.applicationState == .inactive ? "inactive" : "active")
+        Task {
+            await AgentVerboseTraceRecorder.shared.recordEvent(
+                source: "ios", category: "ble_lifecycle", phase: "launch",
+                title: "App didFinishLaunching",
+                fields: [
+                    "app_state": appStateName,
+                    "ble_restore_ids": restoredIDs.joined(separator: ","),
+                    "starts_ble": String(policy.startsBluetooth),
+                    "mode": ConnectionModePreference.selected().rawValue
+                ]
+            )
+        }
         if launchOptions?[.bluetoothCentrals] != nil
             || UIApplication.shared.applicationState == .background
             || policy.startsBluetooth {
@@ -214,6 +229,16 @@ final class iTamasNotificationDelegate: NSObject, UIApplicationDelegate, @precon
             : "[iTamas APNs] Common notification started with PushKit registration").replacingOccurrences(of: "[\\x{2E80}-\\x{9FFF}\\x{F900}-\\x{FAFF}\\x{20000}-\\x{323AF}]+", with: "[external text]", options: .regularExpression))
 #endif
         return true
+    }
+
+    func applicationWillTerminate(_ application: UIApplication) {
+        Task {
+            await AgentVerboseTraceRecorder.shared.recordEvent(
+                source: "ios", category: "ble_lifecycle", phase: "terminate",
+                title: "App applicationWillTerminate",
+                fields: ["app_state": String(application.applicationState.rawValue)]
+            )
+        }
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {

@@ -214,6 +214,14 @@ extension VoBLERadioController: @preconcurrency CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
         enabled = true
         let peripherals = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
+        let summary = peripherals.map { "\($0.identifier.uuidString):state=\($0.state.rawValue)" }.joined(separator: ";")
+        Task {
+            await AgentVerboseTraceRecorder.shared.recordEvent(
+                source: "ios", category: "ble_lifecycle", phase: "restore",
+                title: "CBCentralManager willRestoreState",
+                fields: ["count": String(peripherals.count), "peripherals": summary]
+            )
+        }
         restore(peripheralIDs: peripherals.map(\.identifier))
         for peripheral in peripherals {
             adoptRestored(peripheral, central: central)
@@ -240,12 +248,38 @@ extension VoBLERadioController: @preconcurrency CBCentralManagerDelegate {
             advertisementData: advertisementData, rssi: RSSI)
     }
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        let pid = peripheral.identifier.uuidString
+        Task {
+            await AgentVerboseTraceRecorder.shared.recordEvent(
+                source: "ios", category: "ble_lifecycle", phase: "connected",
+                title: "BLE didConnect",
+                fields: ["peripheral": pid]
+            )
+        }
         sessions[peripheral.identifier]?.value?.centralManager(central, didConnect: peripheral)
     }
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        let pid = peripheral.identifier.uuidString
+        let err = error?.localizedDescription ?? "none"
+        Task {
+            await AgentVerboseTraceRecorder.shared.recordEvent(
+                source: "ios", category: "ble_lifecycle", phase: "fail_connect",
+                title: "BLE didFailToConnect",
+                fields: ["peripheral": pid, "error": err]
+            )
+        }
         sessions[peripheral.identifier]?.value?.centralManager(central, didFailToConnect: peripheral, error: error)
     }
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        let pid = peripheral.identifier.uuidString
+        let err = error?.localizedDescription ?? "none"
+        Task {
+            await AgentVerboseTraceRecorder.shared.recordEvent(
+                source: "ios", category: "ble_lifecycle", phase: "disconnected",
+                title: "BLE didDisconnect",
+                fields: ["peripheral": pid, "error": err]
+            )
+        }
         sessions[peripheral.identifier]?.value?.centralManager(central, didDisconnectPeripheral: peripheral, error: error)
     }
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral,
@@ -371,6 +405,15 @@ private final class VoBLEAccessorySetupManager {
         switch event.eventType {
         case .activated:
             isActivated = true
+            let accCount = session.accessories.count
+            let accIDs = session.accessories.compactMap { $0.bluetoothIdentifier?.uuidString }.joined(separator: ",")
+            Task {
+                await AgentVerboseTraceRecorder.shared.recordEvent(
+                    source: "ios", category: "ble_lifecycle", phase: "ask_activated",
+                    title: "AccessorySetupKit activated",
+                    fields: ["count": String(accCount), "ids": accIDs]
+                )
+            }
             for accessory in session.accessories {
                 if let id = accessory.bluetoothIdentifier {
                     onAuthorizedPeripheral?(id)
@@ -384,6 +427,14 @@ private final class VoBLEAccessorySetupManager {
                 }
             }
         case .accessoryAdded, .accessoryChanged:
+            let addedID = event.accessory?.bluetoothIdentifier?.uuidString ?? "nil"
+            Task {
+                await AgentVerboseTraceRecorder.shared.recordEvent(
+                    source: "ios", category: "ble_lifecycle", phase: "ask_added",
+                    title: "AccessorySetupKit accessoryAdded/Changed",
+                    fields: ["id": addedID]
+                )
+            }
             if let id = event.accessory?.bluetoothIdentifier {
                 onAuthorizedPeripheral?(id)
             }

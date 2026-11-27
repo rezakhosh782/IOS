@@ -137,7 +137,14 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
     /** Bluetooth can be toggled after the foreground service starts; retry advertising on STATE_ON. */
     private final BroadcastReceiver bluetoothStateReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            if (intent == null || !BluetoothAdapter.ACTION_STATE_CHANGED.equals(intent.getAction())) return;
+            if (intent == null) return;
+            if (android.bluetooth.BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(intent.getAction())) {
+                int prev = intent.getIntExtra(android.bluetooth.BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, -1);
+                int curr = intent.getIntExtra(android.bluetooth.BluetoothDevice.EXTRA_BOND_STATE, -1);
+                com.itamas.BridgeLog.info("voble_bond_state_changed prev=" + prev + " curr=" + curr);
+                return;
+            }
+            if (!BluetoothAdapter.ACTION_STATE_CHANGED.equals(intent.getAction())) return;
             int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
             if (state == BluetoothAdapter.STATE_ON) {
                 BridgeLog.info("voble_bluetooth_on_restart_advertising");
@@ -234,6 +241,7 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
         gatt = new VoBLEGattServer(this, this, channel);
         try {
             IntentFilter filter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
+            filter.addAction(android.bluetooth.BluetoothDevice.ACTION_BOND_STATE_CHANGED);
             if (Build.VERSION.SDK_INT >= 33) {
                 registerReceiver(bluetoothStateReceiver, filter, Context.RECEIVER_EXPORTED);
             } else {
