@@ -221,7 +221,10 @@ final class iTamasNotificationDelegate: NSObject, UIApplicationDelegate, @precon
         if launchOptions?[.bluetoothCentrals] != nil
             || UIApplication.shared.applicationState == .background
             || policy.startsBluetooth {
-            iTamasBackgroundRuntime.bootstrapBLE?()
+            // Do NOT rely on iTamasBackgroundRuntime.bootstrapBLE (which may still be nil
+            // before SwiftUI App.init() runs on a cold background launch). Start productionModel directly!
+            let activeModel = iTamasIPadApp.productionModel
+            activeModel.start(sceneIsActive: UIApplication.shared.applicationState == .active)
         }
 #if DEBUG
         print(String(describing: !CloudSignalingPreference.isEnabled()

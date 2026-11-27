@@ -5,7 +5,7 @@ import SwiftUI
 struct iTamasIPadApp: App {
     // One lazy instance for both scene presentation and background widget intents.
     // Do not wait for onAppear, or create a second transport/CallKit owner.
-    private static let productionModel = AppModel()
+    static let productionModel = AppModel()
     @UIApplicationDelegateAdaptor(iTamasNotificationDelegate.self) private var appDelegate
     @StateObject private var model: AppModel
     @StateObject private var settings = AppSettings()
