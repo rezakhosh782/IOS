@@ -116,7 +116,7 @@ struct iTamasLiveActivityWidget: Widget {
         case .active, .incoming, .held:
             EmptyView()
         case .offline:
-            Text(PresentationLocalizer.isPersian
+            Text(PresentationLocalizer.selectedLanguage == "fa"
                  ? "آیفون به گوشی اندروید متصل نیست"
                  : "iPhone is not connected to Android phone")
                 .font(.caption.weight(.semibold))
@@ -988,7 +988,7 @@ struct iTamasLiveActivityWidget: Widget {
         case .cloudStandby:
             return connectionStatusLine(state, compactBluetooth: compactBluetooth) ?? state.phase.title
         case .offline:
-            return PresentationLocalizer.isPersian
+            return PresentationLocalizer.selectedLanguage == "fa"
                 ? "آیفون به گوشی اندروید متصل نیست"
                 : "iPhone is not connected to Android phone"
         }
