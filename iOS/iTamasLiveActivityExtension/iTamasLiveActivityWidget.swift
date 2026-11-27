@@ -733,27 +733,27 @@ struct iTamasLiveActivityWidget: Widget {
         let levels = Array((state.cellularSIMs ?? []).prefix(2).map { $0.level })
         let primaryLevel = min(4, max(0, levels.first.flatMap { $0 } ?? 0))
         let isDual = levels.count >= 2
-        let barHeights: [CGFloat] = isDual ? [3.6, 5.6, 7.8, 10.0] : [4.2, 6.6, 9.2, 11.8]
-        VStack(alignment: .center, spacing: 1.8) {
-            HStack(alignment: .bottom, spacing: 1.8) {
+        let barHeights: [CGFloat] = isDual ? [4.2, 6.2, 8.4, 10.6] : [4.4, 6.8, 9.4, 12.0]
+        VStack(alignment: .center, spacing: 2.0) {
+            HStack(alignment: .bottom, spacing: 2.0) {
                 ForEach(0..<4, id: \.self) { index in
-                    RoundedRectangle(cornerRadius: 1.1, style: .continuous)
-                        .fill(Color.white.opacity(index < primaryLevel ? 1.0 : 0.28))
-                        .frame(width: 2.6, height: barHeights[index])
+                    RoundedRectangle(cornerRadius: 1.2, style: .continuous)
+                        .fill(Color.white.opacity(index < primaryLevel ? 1.0 : 0.30))
+                        .frame(width: 2.8, height: barHeights[index])
                 }
             }
             if isDual {
                 let secondaryLevel = min(4, max(0, levels[1] ?? 0))
-                HStack(spacing: 1.8) {
+                HStack(spacing: 2.0) {
                     ForEach(0..<4, id: \.self) { index in
-                        Capsule()
-                            .fill(Color.white.opacity(index < secondaryLevel ? 1.0 : 0.28))
-                            .frame(width: 2.6, height: 2.2)
+                        Circle()
+                            .fill(Color.white.opacity(index < secondaryLevel ? 1.0 : 0.30))
+                            .frame(width: 2.8, height: 2.8)
                     }
                 }
             }
         }
-        .frame(width: 17, height: isDual ? 14 : 13, alignment: .center)
+        .frame(width: 18, height: isDual ? 15.5 : 13, alignment: .center)
         .padding(.trailing, 2)
         .fixedSize()
         .environment(\.layoutDirection, .leftToRight)

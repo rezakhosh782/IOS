@@ -647,9 +647,23 @@ public final class ShizukuBridgeManager {
 
     public static boolean isMobileDataEnabled(Context context) {
         try {
-            ShizukuBridgeManager manager = requireManager(context);
-            return android.provider.Settings.Global.getInt(
-                    manager.app.getContentResolver(), "mobile_data", 1) != 0;
+            Context appCtx = context != null ? context.getApplicationContext()
+                    : (instance != null ? instance.app : null);
+            if (appCtx != null) {
+                android.telephony.TelephonyManager tm = appCtx.getSystemService(android.telephony.TelephonyManager.class);
+                if (tm != null && android.os.Build.VERSION.SDK_INT >= 26) {
+                    try {
+                        int dataSub = android.telephony.SubscriptionManager.getDefaultDataSubscriptionId();
+                        if (android.telephony.SubscriptionManager.isValidSubscriptionId(dataSub)) {
+                            return tm.createForSubscriptionId(dataSub).isDataEnabled();
+                        }
+                        return tm.isDataEnabled();
+                    } catch (SecurityException ignored) { }
+                }
+                return android.provider.Settings.Global.getInt(
+                        appCtx.getContentResolver(), "mobile_data", 1) != 0;
+            }
+            return true;
         } catch (Exception ignored) {
             return true;
         }
@@ -776,6 +790,9 @@ public final class ShizukuBridgeManager {
             return root.apn(subscription, value);
         } catch (RootBridgeTransport.RemoteCommandException commandErr) {
             throw commandErr;
+        } catch (java.net.SocketTimeoutException timeout) {
+            // Never tear down the live localhost audio bridge on a slow OEM APN query (e.g. screen off).
+            throw timeout;
         } catch (java.io.IOException transportClosed) {
             boolean alive = false;
             try { root.status(); alive = true; } catch (Exception ignored) { }

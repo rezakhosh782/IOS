@@ -83,9 +83,13 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
             // or opening the new-pairing flow.
             let storedID = self.recoveryAgentID.flatMap {
                 PairedAndroidDeviceStore.peripheralID(for: $0)
+            } ?? PairedAndroidDeviceStore.records().first.flatMap {
+                PairedAndroidDeviceStore.peripheralID(for: $0.id)
             }
+            // Always scan in parallel so if Android rotated its BLE MAC after Bluetooth toggle,
+            // onDiscovered matches the paired credential and reconnects automatically.
+            self.radio.scanIfNeeded()
             guard let id = self.selectedPeripheralID ?? storedID else {
-                self.radio.scanIfNeeded()
                 return
             }
             if self.selectedPeripheralID == nil { self.selectedPeripheralID = id }

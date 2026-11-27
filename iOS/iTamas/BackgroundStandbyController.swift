@@ -75,7 +75,20 @@ enum IncomingCallNotification {
             intentIdentifiers: [],
             options: []
         )
-        UNUserNotificationCenter.current().setNotificationCategories([category, mirrorCategory])
+        let smsReplyAction = UNTextInputNotificationAction(
+            identifier: "itamas.sms.reply",
+            title: L10n.t("Reply"),
+            options: [],
+            textInputButtonTitle: L10n.t("Send"),
+            textInputPlaceholder: L10n.t("Message")
+        )
+        let smsCategory = UNNotificationCategory(
+            identifier: "itamas.incoming_sms",
+            actions: [smsReplyAction],
+            intentIdentifiers: [],
+            options: []
+        )
+        UNUserNotificationCenter.current().setNotificationCategories([category, mirrorCategory, smsCategory])
     }
 }
 
@@ -153,6 +166,7 @@ struct RecentCallNotificationDestination: Codable, Hashable {
 @MainActor
 enum iTamasBackgroundRuntime {
     static var bootstrapBLE: (() -> Void)?
+    static var sendSMSReply: ((String, String) async -> Void)?
 }
 
 @MainActor
@@ -363,6 +377,23 @@ final class iTamasNotificationDelegate: NSObject, UIApplicationDelegate, @precon
         }
         let info = response.notification.request.content.userInfo
         let event = info["event"] as? String
+        if actionIdentifier == "itamas.sms.reply",
+           let textResponse = response as? UNTextInputNotificationResponse {
+            let replyText = textResponse.userText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let pushed = event == "incoming_sms" ? (try? IncomingRemoteSMS(userInfo: info)) : nil
+            let sender = (pushed?.sender ?? info["sender"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !sender.isEmpty && !replyText.isEmpty {
+                iTamasBackgroundRuntime.bootstrapBLE?()
+                Task { @MainActor in
+                    await iTamasBackgroundRuntime.sendSMSReply?(sender, replyText)
+                    completionHandler()
+                }
+                return
+            }
+            completionHandler()
+            return
+        }
         if actionIdentifier == UNNotificationDefaultActionIdentifier,
            event == "incoming_sms" || event == "incoming_sms_local" {
             let pushed = event == "incoming_sms" ? (try? IncomingRemoteSMS(userInfo: info)) : nil
@@ -1133,6 +1164,7 @@ final class IncomingSMSNotifier {
         content.title = displayName
         content.subtitle = message.simDeliveryLabel
         content.body = message.content
+        content.categoryIdentifier = "itamas.incoming_sms"
         var info = ["event": "incoming_sms_local", "sender": message.sender]
         info["delivery_id"] = message.deliveryID
         info["agent_id"] = message.sourceAgentID

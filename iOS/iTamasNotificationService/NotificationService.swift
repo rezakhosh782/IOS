@@ -35,6 +35,7 @@ final class NotificationService: UNNotificationServiceExtension {
         }
         let outcome = E2ESMSPush.open(request.content.userInfo, store: KeychainE2EKeyStore.shared)
         if request.content.userInfo["event"] as? String == "incoming_sms" {
+            content.categoryIdentifier = "itamas.incoming_sms"
             content.sound = IPhoneSMSNotificationSound.selectedSound
         }
         if let notification = E2ESMSPush.notification(for: outcome) {

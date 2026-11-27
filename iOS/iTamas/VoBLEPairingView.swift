@@ -5,6 +5,7 @@ struct VoBLEPairingView: View {
     @EnvironmentObject private var model: AppModel
     @State private var showingUnpairConfirmation = false
     @State private var unpairing = false
+    @State private var pulse = false
     @State private var qrMessage = ""
     let scannedQR: iTamasPairingQR?
 
@@ -17,32 +18,40 @@ struct VoBLEPairingView: View {
                 VStack(spacing: 16) {
                     ZStack {
                         Circle()
-                            .fill(stateColor.opacity(0.14))
-                            .frame(width: 84, height: 84)
+                            .fill(stateColor.opacity(pulse && model.vobleHub.pairingState != .ready ? 0.22 : 0.12))
+                            .frame(width: 96, height: 96)
+                            .scaleEffect(pulse && model.vobleHub.pairingState != .ready ? 1.08 : 0.96)
+                            .animation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true), value: pulse)
+                        Circle()
+                            .fill(stateColor.opacity(0.18))
+                            .frame(width: 74, height: 74)
                         Image(systemName: stateSymbol)
-                            .font(.system(size: 36, weight: .semibold))
+                            .font(.system(size: 32, weight: .semibold))
                             .foregroundStyle(stateColor)
                     }
                     .padding(.top, 8)
 
                     VStack(spacing: 6) {
-                        Text(L10n.t(stateTitle))
+                        Text(dashboardText(stateTitleEN, stateTitleFA))
                             .font(.title3.weight(.bold))
                             .multilineTextAlignment(.center)
-                        Text(L10n.t(stateDetail))
+                        Text(dashboardText(stateDetailEN, stateDetailFA))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    if #available(iOS 18.0, *), model.vobleHub.pairingState != .ready {
+                    if model.vobleHub.pairingState != .ready {
                         Button {
                             qrMessage = ""
                             model.resumeBridgeConnection(.bluetooth)
-                            model.vobleHub.radio.presentAccessorySetupPicker { error in
-                                if let error {
-                                    qrMessage = error.localizedDescription
+                            model.vobleHub.radio.rescan()
+                            if #available(iOS 18.0, *) {
+                                model.vobleHub.radio.presentAccessorySetupPicker { error in
+                                    if let error {
+                                        qrMessage = error.localizedDescription
+                                    }
                                 }
                             }
                         } label: {
@@ -62,41 +71,35 @@ struct VoBLEPairingView: View {
                 .padding(.vertical, 10)
             }
 
-            if !qrMessage.isEmpty {
-                Section {
-                    Text(L10n.t(qrMessage))
-                        .font(.subheadline)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            if let error = model.voble.errorMessage, !error.isEmpty {
-                Section {
-                    Text(L10n.t(error))
-                        .font(.subheadline)
-                        .foregroundStyle(.red)
-                }
-            }
-
             if let sas = model.voble.pendingSAS {
-                Section(L10n.t("Check the security code")) {
-                    Text(sas)
-                        .font(.system(size: 34, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .environment(\.layoutDirection, .leftToRight)
-                        .frame(maxWidth: .infinity)
-                    Button(L10n.t("Complete Pairing"), systemImage: "checkmark.shield") {
-                        model.voble.confirmPairing()
+                Section(dashboardText("Verify Security Code", "تأیید کد امنیتی")) {
+                    VStack(spacing: 14) {
+                        Text(sas)
+                            .font(.system(size: 36, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
+                            .environment(\.layoutDirection, .leftToRight)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                        Button {
+                            model.voble.confirmPairing()
+                        } label: {
+                            Label(dashboardText("Confirm Pairing", "تأیید جفت‌سازی"), systemImage: "checkmark.shield.fill")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.green)
+                        Button(dashboardText("Cancel", "لغو"), role: .cancel) {
+                            model.voble.cancelPairing()
+                        }
                     }
-                    Button(L10n.t("Cancel this pairing"), role: .cancel) {
-                        model.voble.cancelPairing()
-                    }
+                    .padding(.vertical, 4)
                 }
             }
 
-            if (scannedQR != nil || model.vobleHub.pairingState == .scanning),
-               !visiblePeers.isEmpty {
-                Section(L10n.t("Nearby devices")) {
+            if !visiblePeers.isEmpty && model.vobleHub.pairingState != .ready {
+                Section(dashboardText("Nearby Android Devices", "دستگاه‌های اندروید نزدیک")) {
                     ForEach(visiblePeers) { peer in
                         Button {
                             if let scannedQR, scannedQR.expires <= Date().timeIntervalSince1970 {
@@ -106,11 +109,16 @@ struct VoBLEPairingView: View {
                             }
                         } label: {
                             HStack(spacing: 12) {
-                                Label(peer.name, systemImage: "smartphone")
-                                    .lineLimit(2)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Image(systemName: "smartphone")
+                                    .font(.title3)
+                                    .foregroundStyle(.blue)
+                                Text(peer.name)
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Spacer()
                                 Image(systemName: "chevron.forward")
-                                    .font(.caption)
+                                    .font(.caption.weight(.semibold))
                                     .foregroundStyle(.tertiary)
                             }
                             .frame(minHeight: 40)
@@ -120,24 +128,41 @@ struct VoBLEPairingView: View {
                 }
             }
 
+            if !qrMessage.isEmpty {
+                Section {
+                    Text(L10n.t(qrMessage))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let error = model.voble.errorMessage, !error.isEmpty {
+                Section {
+                    Text(L10n.t(error))
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
+            }
+
             Section {
                 Button {
                     if BridgeUserConnection.paused { model.resumeBridgeConnection(.bluetooth) }
                     else { model.disconnectBridgeConnection() }
                 } label: {
-                    Label(L10n.t(BridgeUserConnection.paused ? "Connect" : "Disconnect"),
-                          systemImage: BridgeUserConnection.paused ? "link" : "link.slash")
+                    Label(
+                        BridgeUserConnection.paused
+                            ? dashboardText("Connect", "اتصال")
+                            : dashboardText("Disconnect", "قطع اتصال"),
+                        systemImage: BridgeUserConnection.paused ? "link" : "link.slash"
+                    )
                 }
                 .disabled(model.callLifecycleSnapshot.state.representsCall)
 
-                Button(L10n.t("Rescan"), systemImage: "arrow.clockwise") {
-                    model.resumeBridgeConnection(.bluetooth)
-                    model.vobleHub.radio.rescan()
-                }
-
                 if model.voble.authenticatedIdentity != nil || model.voble.recoverableIdentity != nil {
-                    Button(L10n.t("Remove Bluetooth pairing"), systemImage: "trash", role: .destructive) {
+                    Button(role: .destructive) {
                         showingUnpairConfirmation = true
+                    } label: {
+                        Label(dashboardText("Forget Android Device", "حذف دستگاه اندروید"), systemImage: "trash")
                     }
                     .disabled(unpairing || model.callLifecycleSnapshot.state.representsCall)
                 }
@@ -146,9 +171,10 @@ struct VoBLEPairingView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(PhoneBackdrop())
-        .navigationTitle(L10n.t("Bluetooth Pairing"))
+        .navigationTitle(dashboardText("Bluetooth Pairing", "جفت‌سازی بلوتوث"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            pulse = true
             guard !model.callLifecycleSnapshot.state.representsCall else { return }
             if scannedQR != nil, BridgeUserConnection.paused {
                 model.resumeBridgeConnection(.bluetooth)
@@ -157,11 +183,14 @@ struct VoBLEPairingView: View {
             }
         }
         .onChange(of: model.vobleHub.pairingState) { state in
-            if state == .ready { qrMessage = "Connected securely" }
+            if state == .ready { qrMessage = "" }
         }
-        .confirmationDialog(L10n.t("Remove Bluetooth pairing?"),
-                            isPresented: $showingUnpairConfirmation, titleVisibility: .visible) {
-            Button(L10n.t("Remove pairing"), role: .destructive) {
+        .confirmationDialog(
+            dashboardText("Forget Android Device?", "حذف جفت‌سازی دستگاه اندروید؟"),
+            isPresented: $showingUnpairConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button(dashboardText("Forget Device", "حذف جفت‌سازی"), role: .destructive) {
                 unpairing = true
                 Task {
                     defer { unpairing = false }
@@ -170,7 +199,7 @@ struct VoBLEPairingView: View {
                     catch { qrMessage = error.localizedDescription }
                 }
             }
-            Button(L10n.t("Cancel"), role: .cancel) {}
+            Button(dashboardText("Cancel", "لغو"), role: .cancel) {}
         }
     }
 
@@ -187,24 +216,45 @@ struct VoBLEPairingView: View {
         return peers.filter { $0.identityHint?.lowercased() == hint }
     }
 
-    private var stateTitle: String {
+    private var stateTitleEN: String {
         switch model.vobleHub.pairingState {
         case .stopped: "Disconnected"
-        case .bluetoothUnavailable: "Bluetooth not available"
-        case .scanning: "Searching for devices"
-        case .connecting, .connected: "Connecting"
-        case .authenticating: "Verifying connection"
-        case .ready: "Connected securely"
-        case .failed: "Connection failed"
+        case .bluetoothUnavailable: "Bluetooth Off"
+        case .scanning: "Ready to Pair"
+        case .connecting, .connected: "Connecting…"
+        case .authenticating: "Verifying Code…"
+        case .ready: "Connected Securely"
+        case .failed: "Connection Failed"
         }
     }
 
-    private var stateDetail: String {
+    private var stateTitleFA: String {
         switch model.vobleHub.pairingState {
-        case .ready: "Ready for calls and messages."
+        case .stopped: "متصل نیست"
+        case .bluetoothUnavailable: "بلوتوث خاموش است"
+        case .scanning: "آماده جفت‌سازی"
+        case .connecting, .connected: "در حال اتصال…"
+        case .authenticating: "در حال تأیید امنیتی…"
+        case .ready: "اتصال امن برقرار است"
+        case .failed: "اتصال ناموفق بود"
+        }
+    }
+
+    private var stateDetailEN: String {
+        switch model.vobleHub.pairingState {
+        case .ready: "Your Android device is linked and ready for calls and SMS."
         case .failed(let message): message
-        case .bluetoothUnavailable: "Enable Bluetooth and allow iTamas access in Settings."
-        default: "Keep Bluetooth enabled and iTamas open on your Android device."
+        case .bluetoothUnavailable: "Turn on Bluetooth and allow iTamas access in iPhone Settings."
+        default: "Open iTamas on your Android phone, then tap Pair Android Device."
+        }
+    }
+
+    private var stateDetailFA: String {
+        switch model.vobleHub.pairingState {
+        case .ready: "گوشی اندروید متصل است و تماس و پیامک آماده استفاده هستند."
+        case .failed(let message): message
+        case .bluetoothUnavailable: "بلوتوث آیفون را روشن کنید و دسترسی آی‌تماس را در تنظیمات فعال کنید."
+        default: "برنامه آی‌تماس را روی گوشی اندروید باز کنید و روی جفت‌سازی دستگاه اندروید بزنید."
         }
     }
 

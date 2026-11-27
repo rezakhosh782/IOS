@@ -114,8 +114,9 @@ public final class MainActivity extends Activity {
     private enum Feature { VOWLAN, AGENT, AUDIO_BRIDGE, PUSH, SHIZUKU }
 
     private FrameLayout contentHost;
-    private LinearLayout shellRoot;
+    private ViewGroup shellRoot;
     private LinearLayout bottomBar;
+    private SetupWizardOverlay wizardOverlay;
     private final List<TextView> navigationItems = new ArrayList<>();
     private LinearLayout contactsRows;
     private EditText contactsSearch;
@@ -157,6 +158,7 @@ public final class MainActivity extends Activity {
             renderPairingAnimation();
             renderDialAction();
             refreshGuideChecks();
+        if (wizardOverlay != null) wizardOverlay.refreshLiveState();
             if (simNames[0] != null && simNames[0].isShown() && simNames[0].isAttachedToWindow()
                     && android.os.SystemClock.elapsedRealtime() - simReadTime >= 1000) refreshSimCards();
             handler.postDelayed(this, 1000);
@@ -276,6 +278,9 @@ public final class MainActivity extends Activity {
         configureWindow();
         setContentView(buildShell());
         showPage(Page.STATUS);
+        if (!getSharedPreferences("setup_guide", MODE_PRIVATE).getBoolean("onboarding_v35_done", false)) {
+            showSetupWizard(false);
+        }
         Uri data = getIntent().getData();
         if (Intent.ACTION_DIAL.equals(getIntent().getAction()) && data != null) {
             showPage(Page.CALLS);
@@ -361,22 +366,22 @@ public final class MainActivity extends Activity {
     }
 
     private View buildShell() {
-        LinearLayout root = new LinearLayout(this);
+        FrameLayout root = new FrameLayout(this);
         shellRoot = root;
-        root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
         root.setLayoutDirection(AppLocalization.isPersian() ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         root.setFitsSystemWindows(false);
 
         contentHost = new FrameLayout(this);
-        root.addView(contentHost, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        root.addView(contentHost, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         bottomBar = buildBottomBar();
-        bottomBar.setTranslationY(-dp(8));
-        bottomBar.setElevation(dp(12));
-        root.addView(bottomBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(70)));
+        bottomBar.setElevation(dp(14));
+        FrameLayout.LayoutParams barParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(66), Gravity.BOTTOM);
+        barParams.bottomMargin = dp(10);
+        root.addView(bottomBar, barParams);
 
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
@@ -401,47 +406,47 @@ public final class MainActivity extends Activity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         bar.setGravity(Gravity.CENTER);
-        bar.setPadding(dp(18), dp(3), dp(18), dp(3));
+        bar.setPadding(dp(10), 0, dp(10), 0);
         bar.setBackgroundColor(Color.TRANSPARENT);
         FrameLayout glass = new FrameLayout(this);
         android.graphics.drawable.GradientDrawable glassBackground = new android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                darkMode ? new int[]{Color.rgb(47, 47, 49), Color.rgb(26, 26, 28)}
-                        : new int[]{Color.argb(248, 255, 255, 255), Color.argb(230, 250, 250, 250)});
-        glassBackground.setCornerRadius(dp(28));
-        glassBackground.setStroke(dp(1), darkMode ? Color.rgb(82, 82, 85) : Color.rgb(225, 225, 228));
+                darkMode ? new int[]{Color.argb(188, 30, 34, 42), Color.argb(210, 18, 20, 26)}
+                        : new int[]{Color.argb(196, 255, 255, 255), Color.argb(214, 244, 247, 251)});
+        glassBackground.setCornerRadius(dp(30));
+        glassBackground.setStroke(dp(1), darkMode ? Color.argb(72, 255, 255, 255) : Color.argb(175, 255, 255, 255));
         glass.setBackground(glassBackground);
-        glass.setElevation(dp(3));
+        glass.setElevation(dp(8));
         glass.setClipToOutline(true);
         dockIndicator = new View(this);
         android.graphics.drawable.GradientDrawable sheen = new android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                darkMode ? new int[]{Color.rgb(70, 70, 73), Color.rgb(55, 55, 58)}
-                        : new int[]{Color.rgb(236, 236, 238), Color.rgb(226, 226, 229)});
+                darkMode ? new int[]{Color.argb(82, 255, 255, 255), Color.argb(52, 255, 255, 255)}
+                        : new int[]{Color.argb(38, 13, 148, 136), Color.argb(24, 13, 148, 136)});
         sheen.setCornerRadius(dp(24));
         dockIndicator.setBackground(sheen);
         FrameLayout.LayoutParams indicatorParams = new FrameLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.MATCH_PARENT);
-        indicatorParams.topMargin = dp(4);
-        indicatorParams.bottomMargin = dp(4);
+        indicatorParams.topMargin = dp(5);
+        indicatorParams.bottomMargin = dp(5);
         glass.addView(dockIndicator, indicatorParams);
         LinearLayout items = row();
         items.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         items.setGravity(Gravity.CENTER);
         navigationItems.clear();
         items.addView(navigationItem(AppLocalization.isPersian() ? "خانه" : "Home", Page.STATUS),
-                new LinearLayout.LayoutParams(0, dp(56), 1));
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         items.addView(navigationItem(AppLocalization.t("Recents"), Page.RECENTS),
-                new LinearLayout.LayoutParams(0, dp(56), 1));
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         items.addView(navigationItem(AppLocalization.t("Contacts"), Page.CONTACTS),
-                new LinearLayout.LayoutParams(0, dp(56), 1));
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         items.addView(navigationItem(AppLocalization.t("Keypad"), Page.CALLS),
-                new LinearLayout.LayoutParams(0, dp(56), 1));
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         items.addView(navigationItem(AppLocalization.isPersian() ? "تنظیمات" : "Settings", Page.SETTINGS),
-                new LinearLayout.LayoutParams(0, dp(56), 1));
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         glass.addView(items, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        bar.addView(glass, new LinearLayout.LayoutParams(0, dp(56), 1));
+        bar.addView(glass, new LinearLayout.LayoutParams(0, dp(62), 1));
         return bar;
     }
 
@@ -533,10 +538,11 @@ public final class MainActivity extends Activity {
     }
 
     private TextView navigationItem(String title, Page page) {
-        TextView item = label(title, 11, darkMode ? Color.WHITE : Color.BLACK, Gravity.CENTER);
+        TextView item = label(title, 10, darkMode ? Color.WHITE : Color.BLACK, Gravity.CENTER);
         item.setCompoundDrawablesWithIntrinsicBounds(null, new DockSymbol(page), null, null);
-        item.setCompoundDrawablePadding(dp(2));
-        item.setPadding(dp(1), dp(3), dp(1), dp(2));
+        item.setCompoundDrawablePadding(dp(3));
+        item.setIncludeFontPadding(false);
+        item.setPadding(dp(2), dp(8), dp(2), dp(8));
         item.setMaxLines(1);
         item.setTextSize(10);
         item.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
@@ -1986,8 +1992,92 @@ public final class MainActivity extends Activity {
         return scroll(root);
     }
 
+    private void showSetupWizard(boolean startInSteps) {
+        if (shellRoot == null) return;
+        if (wizardOverlay != null) {
+            shellRoot.removeView(wizardOverlay);
+            wizardOverlay = null;
+        }
+        wizardOverlay = new SetupWizardOverlay(this, new SetupWizardOverlay.Host() {
+            @Override public boolean isDarkMode() { return darkMode; }
+            @Override public Typeface regularFont() { return uiTypeface(false); }
+            @Override public Typeface boldFont() { return uiTypeface(true); }
+            @Override public boolean isStepDone(int stepIndex) {
+                switch (stepIndex) {
+                    case 0:
+                        return checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+                                && checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+                                && (Build.VERSION.SDK_INT < 31 || hasVoBLEPermissions());
+                    case 1: {
+                        android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
+                        return pm == null || pm.isIgnoringBatteryOptimizations(getPackageName());
+                    }
+                    case 2: {
+                        android.telecom.TelecomManager tm = getSystemService(android.telecom.TelecomManager.class);
+                        return tm != null && getPackageName().equals(tm.getDefaultDialerPackage());
+                    }
+                    case 3:
+                        return ShizukuBridgeManager.get(MainActivity.this).bridgeRunning();
+                    case 4:
+                        return com.itamas.voble.VoBLEGatewayService.hasStoredCredential(MainActivity.this)
+                                || com.itamas.voble.VoBLEGatewayService.isAuthenticated();
+                    default:
+                        return false;
+                }
+            }
+            @Override public void performStepAction(int stepIndex) {
+                switch (stepIndex) {
+                    case 0:
+                        openGuideStep(0);
+                        break;
+                    case 1:
+                        try {
+                            android.content.Intent i = new android.content.Intent(
+                                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    android.net.Uri.parse("package:" + getPackageName()));
+                            startActivity(i);
+                        } catch (Exception ignored) { openGuideStep(0); }
+                        break;
+                    case 2:
+                        openGuideStep(1);
+                        break;
+                    case 3:
+                        dismissSetupWizard();
+                        openGuideStep(2);
+                        break;
+                    case 4:
+                        dismissSetupWizard();
+                        openVoBLEAuthenticationPage();
+                        break;
+                }
+            }
+            @Override public void onLanguageToggled() {
+                String nextLang = AppLocalization.isPersian() ? "en" : "fa";
+                AppLocalization.setLanguage(MainActivity.this, nextLang);
+                recreate();
+            }
+            @Override public void onWizardFinished() {
+                getSharedPreferences("setup_guide", MODE_PRIVATE).edit()
+                        .putBoolean("onboarding_v35_done", true).apply();
+                dismissSetupWizard();
+            }
+        }, startInSteps);
+        shellRoot.addView(wizardOverlay, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private void dismissSetupWizard() {
+        if (shellRoot != null && wizardOverlay != null) {
+            shellRoot.removeView(wizardOverlay);
+            wizardOverlay = null;
+        }
+    }
+
     private void setupGuide(LinearLayout root, boolean standalone) {
         boolean fa = AppLocalization.isPersian();
+        TextView wizardLaunch = primaryButton(fa ? "اجرای راهنمای گام‌به‌گام (انیمیشنی)" : "Start Interactive Setup Guide", PRIMARY);
+        wizardLaunch.setOnClickListener(v -> showSetupWizard(true));
+        root.addView(wizardLaunch, matchWithTop(8));
         String[] titles = fa ? new String[]{"۱. مجوزهای اندروید", "۲. برنامه پیش‌فرض تماس و سیم‌کارت",
                 "۳. راه‌اندازی سرویس صدا", "۴. سرویس برنامه و پیامک", "۵. آماده‌سازی آیفون", "۶. اتصال و بررسی"}
                 : new String[]{"1. Android permissions", "2. Default dialer and calling SIM",
@@ -2123,56 +2213,78 @@ public final class MainActivity extends Activity {
 
     private View voBLEAuthenticationPage() {
         LinearLayout root = pageRoot();
-        TextView title = label(AppLocalization.t("Connect To iPhone"), 30, TEXT, Gravity.START);
+        boolean paired = com.itamas.voble.VoBLEGatewayService.hasStoredCredential(this);
+        boolean authenticated = com.itamas.voble.VoBLEGatewayService.isAuthenticated();
+
+        TextView title = label(AppLocalization.isPersian()
+                ? "جفت‌سازی با آیفون" : "Pair with iPhone", 30, TEXT, Gravity.START);
         title.setTag("airsim-page-header");
         title.setTypeface(headerTypeface());
         root.addView(title, matchWithTop(8));
-        blePairingSubtitle = description("");
-        root.addView(blePairingSubtitle, matchWithTop(10));
+
+        blePairingSubtitle = description(AppLocalization.isPersian()
+                ? "برنامه آی‌تماس را روی آیفون باز کنید و روی Pair Android Device بزنید."
+                : "Open iTamas on your iPhone and tap Pair Android Device.");
+        root.addView(blePairingSubtitle, matchWithTop(8));
+
         addPairingAnimation(root);
-        boolean paired = com.itamas.voble.VoBLEGatewayService
-                .hasStoredCredential(this);
-        LinearLayout statusCard = card(SURFACE, 24);
+
+        // SimBridge-style centered hero pairing card
+        LinearLayout statusCard = card(SURFACE, 26);
         statusCard.setOrientation(LinearLayout.VERTICAL);
-        statusCard.setPadding(dp(16), dp(14), dp(16), dp(18));
-        statusCard.addView(overline(AppLocalization.t("Six-digit Security Code")), matchWithTop(4));
+        statusCard.setGravity(Gravity.CENTER_HORIZONTAL);
+        statusCard.setPadding(dp(20), dp(22), dp(20), dp(22));
+
+        TextView badge = overline(AppLocalization.isPersian()
+                ? (authenticated ? "متصل به آیفون" : (paired ? "در انتظار اتصال آیفون" : "آماده جفت‌سازی بلوتوث"))
+                : (authenticated ? "CONNECTED TO IPHONE" : (paired ? "WAITING FOR IPHONE" : "READY TO PAIR")));
+        badge.setGravity(Gravity.CENTER);
+        badge.setTextColor(authenticated ? SUCCESS : PRIMARY);
+        statusCard.addView(badge, matchWithTop(2));
+
         voBLEPairingCodeView = label(
-                com.itamas.voble.VoBLEGatewayService.isAuthenticated()
-                    ? AppLocalization.t("Connection established!")
+                authenticated
+                    ? (AppLocalization.isPersian() ? "اتصال امن برقرار است" : "Connected Securely")
                     : MainScreenPresentation.voBLEPairingCode(
                         com.itamas.voble.VoBLEGatewayService.pendingPairingCode()),
-                28, MUTED, Gravity.CENTER);
-        voBLEPairingCodeView.setTypeface(com.itamas.voble.VoBLEGatewayService.isAuthenticated()
+                authenticated ? 22 : 32, authenticated ? SUCCESS : PRIMARY, Gravity.CENTER);
+        voBLEPairingCodeView.setTypeface(authenticated
                 ? uiTypeface(true) : Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
         voBLEPairingCodeView.setTextDirection(View.TEXT_DIRECTION_LTR);
         voBLEPairingCodeView.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        voBLEPairingCodeView.setLetterSpacing(com.itamas.voble.VoBLEGatewayService.isAuthenticated() ? 0f : 0.08f);
-        statusCard.addView(voBLEPairingCodeView, matchWithTop(8));
+        voBLEPairingCodeView.setLetterSpacing(authenticated ? 0f : 0.12f);
+        statusCard.addView(voBLEPairingCodeView, matchWithTop(12));
+
         blePairingInstruction = label("", 13, MUTED, Gravity.CENTER);
-        statusCard.addView(blePairingInstruction, matchWithTop(12));
-        root.addView(statusCard, matchWithTop(12));
+        statusCard.addView(blePairingInstruction, matchWithTop(10));
+        root.addView(statusCard, matchWithTop(14));
 
         renderVoBLEAuthenticationStatus();
-        TextView restart = secondaryButton(AppLocalization.isPersian()
-                ? AppLocalization.t("Restart the VoBLE service") : "Restart Service");
+
+        TextView restart = primaryButton(AppLocalization.isPersian()
+                ? (authenticated ? "بررسی مجدد اتصال بلوتوث" : "آماده‌سازی برای جفت‌سازی")
+                : (authenticated ? "Refresh Bluetooth Link" : "Ready for iPhone"), PRIMARY);
         restart.setOnClickListener(ignored -> {
             com.itamas.voble.VoBLEGatewayService.start(this);
-            toast(AppLocalization.isPersian() ? "سرویس اتصال راه اندازی شد!" : "Connection service started!");
+            toast(AppLocalization.isPersian() ? "سرویس بلوتوث آماده جفت‌سازی است" : "Bluetooth gateway ready for pairing");
             openVoBLEAuthenticationPage();
         });
         root.addView(restart, matchWithTop(16));
 
         voBLEClearCredentialButton = secondaryButton(AppLocalization.isPersian()
-                ? AppLocalization.t("Clear VoBLE pairing credentials") : "Clear Paring Credentials");
+                ? "حذف جفت‌سازی آیفون" : "Unpair iPhone");
         voBLEClearCredentialButton.setTextColor(paired ? DANGER : MUTED);
         voBLEClearCredentialButton.setEnabled(paired);
         voBLEClearCredentialButton.setOnClickListener(ignored -> showPersianDialog(new AlertDialog.Builder(this)
-                .setTitle(AppLocalization.t("Clear out old VoBLE pairings?"))
-                .setMessage(AppLocalization.t("Delete only the Bluetooth authentication key and end the current VoBLE session; no VoWLAN, Relay, or call history will be cleared."))
-                .setPositiveButton(AppLocalization.t("Clear and re-pair"), (dialog, which) -> {
+                .setTitle(AppLocalization.isPersian() ? "حذف جفت‌سازی آیفون؟" : "Unpair iPhone?")
+                .setMessage(AppLocalization.isPersian()
+                        ? "کلید اتصال بلوتوث پاک می‌شود و می‌توانید آیفون را دوباره جفت کنید."
+                        : "This removes the Bluetooth pairing key so you can pair your iPhone again.")
+                .setPositiveButton(AppLocalization.isPersian() ? "حذف و جفت‌سازی مجدد" : "Unpair", (dialog, which) -> {
                     com.itamas.voble.VoBLEGatewayService.clearStoredCredential(this);
+                    com.itamas.voble.VoBLEGatewayService.start(this);
                     handler.postDelayed(() -> {
-                        toast(AppLocalization.t("VoBLE old credentials cleared"));
+                        toast(AppLocalization.isPersian() ? "جفت‌سازی حذف شد و آماده اتصال جدید است" : "Unpaired and ready for a new iPhone");
                         openVoBLEAuthenticationPage();
                     }, 150);
                 })
@@ -2183,32 +2295,39 @@ public final class MainActivity extends Activity {
     }
 
     private void renderVoBLEAuthenticationStatus() {
-        boolean stored = com.itamas.voble.VoBLEGatewayService
-                .hasStoredCredential(this);
+        boolean stored = com.itamas.voble.VoBLEGatewayService.hasStoredCredential(this);
         boolean authenticated = com.itamas.voble.VoBLEGatewayService.isAuthenticated();
         String pairingCode = com.itamas.voble.VoBLEGatewayService.pendingPairingCode();
-        if (blePairingSubtitle != null) blePairingSubtitle.setText(AppLocalization.isPersian()
-                ? authenticated ? "آیفون متصل است و سرویس آماده استفاده است."
-                        : "کد دو دستگاه را مقایسه کنید."
-                : authenticated ? "Your iPhone is connected and ready to use."
-                        : "Compare the codes on both devices.");
+        String formatted = MainScreenPresentation.formatPairingCode(pairingCode);
+        boolean hasCode = !"--- ---".equals(formatted);
+
+        if (blePairingSubtitle != null) {
+            blePairingSubtitle.setText(AppLocalization.isPersian()
+                    ? (authenticated ? "آیفون متصل است و تماس و پیامک آماده استفاده هستند."
+                        : hasCode ? "کد امنیتی ۶ رقمی را در هر دو گوشی مقایسه و روی آیفون تأیید کنید."
+                        : "برنامه آی‌تماس را روی آیفون باز کنید و روی Pair Android Device بزنید.")
+                    : (authenticated ? "Your iPhone is connected and ready for calls and SMS."
+                        : hasCode ? "Compare the 6-digit security code on both devices and confirm on iPhone."
+                        : "Open iTamas on your iPhone and tap Pair Android Device."));
+        }
         if (blePairingInstruction != null) {
             blePairingInstruction.setVisibility(authenticated ? View.GONE : View.VISIBLE);
-            blePairingInstruction.setText(AppLocalization.isPersian() ? "کد نمایش‌داده‌شده را در آیفون تأیید کنید." : "Confirm the matching code on your iPhone.");
+            blePairingInstruction.setText(AppLocalization.isPersian()
+                    ? (hasCode ? "کد بالا را روی آیفون تأیید کنید." : "بلوتوث این گوشی روشن و قابل شناسایی است.")
+                    : (hasCode ? "Confirm this code on your iPhone." : "Bluetooth is active and discoverable for iTamas."));
         }
         if (voBLEPairingCodeView != null) {
             voBLEPairingCodeView.setTypeface(authenticated ? uiTypeface(true)
                     : Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-            voBLEPairingCodeView.setLetterSpacing(authenticated ? 0f : 0.08f);
+            voBLEPairingCodeView.setLetterSpacing(authenticated ? 0f : 0.12f);
             voBLEPairingCodeView.setTextDirection(authenticated
                     ? (AppLocalization.isPersian() ? View.TEXT_DIRECTION_RTL : View.TEXT_DIRECTION_LTR)
                     : View.TEXT_DIRECTION_LTR);
-            String formatted = MainScreenPresentation.formatPairingCode(pairingCode);
-            voBLEPairingCodeView.setTextSize(!authenticated && "--- ---".equals(formatted) ? 16 : 28);
-            voBLEPairingCodeView.setText(authenticated ? AppLocalization.t("Connection established!")
-                    : AppLocalization.t(MainScreenPresentation.voBLEPairingCode(pairingCode)));
-            voBLEPairingCodeView.setTextColor(authenticated || !"--- ---".equals(formatted)
-                    ? PRIMARY : MUTED);
+            voBLEPairingCodeView.setTextSize(authenticated ? 22 : (hasCode ? 32 : 16));
+            voBLEPairingCodeView.setText(authenticated
+                    ? (AppLocalization.isPersian() ? "اتصال امن برقرار است" : "Connected Securely")
+                    : (hasCode ? formatted : (AppLocalization.isPersian() ? "در انتظار آیفون…" : "Waiting for iPhone…")));
+            voBLEPairingCodeView.setTextColor(authenticated ? SUCCESS : (hasCode ? PRIMARY : MUTED));
         }
         if (voBLEClearCredentialButton != null) {
             voBLEClearCredentialButton.setEnabled(stored);

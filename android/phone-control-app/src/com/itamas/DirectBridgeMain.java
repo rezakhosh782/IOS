@@ -51,11 +51,27 @@ public final class DirectBridgeMain {
                 }, "itamas-direct-owner");
                 lifetime.setDaemon(true);
                 lifetime.start();
-                while (!server.isClosed()) {
-                    try (Socket client = server.accept()) {
-                        client.setSoTimeout(6000);
-                        if (!RootBridgeMain.handle(client, active, token)) break;
-                    } catch (Exception ignored) { /* isolated, authenticated request */ }
+                java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool();
+                try {
+                    while (!server.isClosed()) {
+                        final Socket client;
+                        try {
+                            client = server.accept();
+                        } catch (Exception acceptErr) {
+                            if (server.isClosed()) break;
+                            continue;
+                        }
+                        pool.execute(() -> {
+                            try (Socket s = client) {
+                                s.setSoTimeout(25_000);
+                                if (!RootBridgeMain.handle(s, active, token)) {
+                                    try { server.close(); } catch (Exception ignored) {}
+                                }
+                            } catch (Exception ignored) { /* isolated, authenticated request */ }
+                        });
+                    }
+                } finally {
+                    pool.shutdownNow();
                 }
             }
             catch (Throwable error) { System.err.println("direct_server_failed " + BridgeFailure.describe(error)); }

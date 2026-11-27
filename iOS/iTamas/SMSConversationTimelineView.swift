@@ -592,7 +592,9 @@ private final class SMSConversationCell: UICollectionViewCell, UIEditMenuInterac
     }
 
     func revealTime(_ amount: CGFloat) {
-        bubble.transform = CGAffineTransform(translationX: -48 * amount, y: 0)
+        let shift: CGFloat = bubble.outgoing ? -56 * amount : 0
+        bubble.transform = CGAffineTransform(translationX: shift, y: 0)
+        simLabel.transform = CGAffineTransform(translationX: shift, y: 0)
         detailLabel.alpha = amount
     }
 
@@ -721,9 +723,9 @@ private final class SMSConversationCell: UICollectionViewCell, UIEditMenuInterac
         body.frame = bubble.bounds.insetBy(dx: 14, dy: 10)
         simLabel.frame = CGRect(x: bubble.frame.minX, y: bubble.frame.maxY + 1,
                                 width: bubble.frame.width, height: simHeight)
-        // Keep the receiving/sending line readable even for a one-character bubble.
-        detailLabel.frame = CGRect(x: min(width - 54, bubble.frame.maxX + 5),
-                                   y: dateHeight, width: 49, height: bubbleHeight)
+        // Pin timestamps to the right edge for both incoming and outgoing bubbles (iOS Messages style).
+        detailLabel.frame = CGRect(x: max(0, width - 58),
+                                   y: dateHeight, width: 46, height: bubbleHeight)
         check.frame = CGRect(x: 12, y: bubble.frame.midY - 12, width: 24, height: 24)
     }
 

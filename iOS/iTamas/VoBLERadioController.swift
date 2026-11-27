@@ -53,6 +53,7 @@ final class VoBLESystemRadioIO: VoBLERadioIO {
         guard let value = peripheral(id) else { return }
         var options: [String: Any] = [
             CBConnectPeripheralOptionNotifyOnConnectionKey: true,
+            CBConnectPeripheralOptionNotifyOnDisconnectionKey: true,
             CBConnectPeripheralOptionNotifyOnNotificationKey: true,
         ]
         if #available(iOS 17.0, *) { options[CBConnectPeripheralOptionEnableAutoReconnect] = true }

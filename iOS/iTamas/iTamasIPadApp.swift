@@ -29,6 +29,10 @@ struct iTamasIPadApp: App {
                 let activeModel = Self.productionModel
                 activeModel.start(sceneIsActive: UIApplication.shared.applicationState == .active)
             }
+            iTamasBackgroundRuntime.sendSMSReply = { sender, text in
+                let activeModel = Self.productionModel
+                _ = await activeModel.sendSMS(to: sender, content: text)
+            }
             iTamasWidgetControlBridge.bootstrap = {
                 // A locked cold launch must not overwrite protected history or
                 // take ownership away from an incoming PushKit call handler.
