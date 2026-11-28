@@ -1,4 +1,0 @@
-https://github.com/osservatorionessuno/libadb-android-bc
-Commit: b6c301dab4b83ae5892a7e68fdb96b6554e046a8
-Vendored Java sources; see COPYING and LICENSES.
-Local change: pairing socket connect/read timeouts bounded at 15 seconds.
