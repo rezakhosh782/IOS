@@ -64,6 +64,15 @@ final class RootBridgeTransport implements PrivilegedBridgeCoordinator.Transport
     }
 
     static RootBridgeTransport startAdb(Context context, DirectAdbConnection adb) throws Exception {
+        try {
+            String prevLog = context.getSharedPreferences("direct_adb", 0).getString("bridge_log", "");
+            if (prevLog != null && !prevLog.isEmpty()) {
+                String prevDiag = readAdbFile(adb, prevLog);
+                if (!prevDiag.isEmpty()) {
+                    BridgeLog.info("direct_adb_prev_helper_log " + prevDiag.substring(0, Math.min(prevDiag.length(), 600)));
+                }
+            }
+        } catch (Exception ignored) { }
         int port = 20000 + new SecureRandom().nextInt(30000);
         String token = randomToken();
         File lease = File.createTempFile("direct-bridge-", ".lease", context.getNoBackupFilesDir());
@@ -107,6 +116,7 @@ final class RootBridgeTransport implements PrivilegedBridgeCoordinator.Transport
                     context.getSharedPreferences("direct_adb", 0).edit()
                             .putInt("bridge_port", port)
                             .putString("bridge_token", token)
+                            .putString("bridge_log", remoteLog)
                             .apply();
                     try { stream.close(); } catch (IOException ignored) { }
                     transport.adbStream = null;

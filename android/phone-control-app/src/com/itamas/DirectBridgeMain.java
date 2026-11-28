@@ -13,6 +13,12 @@ import java.nio.file.Files;
 /** ADB shell entry point. The private token is supplied over encrypted ADB stdin, never argv. */
 public final class DirectBridgeMain {
     public static void main(String[] args) {
+        final int selfPid = android.os.Process.myPid();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) ->
+                System.err.println("direct_uncaught pid=" + selfPid + " thread=" + t.getName()
+                        + " err=" + BridgeFailure.describe(e)));
+        Runtime.getRuntime().addShutdownHook(new Thread(() ->
+                System.err.println("direct_shutdown_hook pid=" + selfPid), "itamas-direct-shutdown"));
         ShizukuBridgeUserService service = null;
         try {
             if (android.os.Process.myUid() != 2000) throw new SecurityException("Shell identity required");
@@ -33,19 +39,21 @@ public final class DirectBridgeMain {
             retirePreviousDirectOwner(args[0]);
             writePidFile(args[0]);
             System.setProperty("itamas.direct.audio", "true");
-            Thread appOpsThread = new Thread(() -> {
-                try {
-                    Process p = new ProcessBuilder("cmd", "appops", "set", args[0], "ACCESS_RESTRICTED_SETTINGS", "allow")
-                            .redirectErrorStream(true).start();
-                    p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
-                } catch (Throwable ignored) { }
-            }, "itamas-direct-appops");
-            appOpsThread.setDaemon(true);
-            appOpsThread.start();
+            Thread hardeningThread = new Thread(() -> {
+                runShellQuiet("cmd", "appops", "set", args[0], "ACCESS_RESTRICTED_SETTINGS", "allow");
+                runShellQuiet("settings", "put", "global", "adb_allowed_connection_time", "0");
+                runShellQuiet("settings", "put", "global", "settings_enable_monitor_phantom_procs", "false");
+                runShellQuiet("device_config", "set_sync_disabled_for_tests", "persistent");
+                runShellQuiet("device_config", "put", "activity_manager", "max_phantom_processes", "2147483647");
+                runShellQuiet("dumpsys", "deviceidle", "whitelist", "+" + args[0]);
+            }, "itamas-direct-hardening");
+            hardeningThread.setDaemon(true);
+            hardeningThread.start();
             service = new ShizukuBridgeUserService(RootBridgeMain.appContext(args[0]));
             ShizukuBridgeUserService active = service;
             Thread serverThread = new Thread(() -> {
             try (ServerSocket server = new ServerSocket(Integer.parseInt(args[1]), 8, InetAddress.getByAddress(new byte[]{127, 0, 0, 1}))) {
+                System.err.println("direct_started pid=" + selfPid + " port=" + args[1]);
                 if (ownerProc != null) {
                     Thread lifetime = new Thread(() -> {
                         // ADB closes when Wi-Fi is disabled; the authenticated localhost
@@ -108,6 +116,15 @@ public final class DirectBridgeMain {
             if (service != null) service.shutdown();
         }
         System.exit(0);
+    }
+
+    private static void runShellQuiet(String... command) {
+        try {
+            Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+            if (!p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+            }
+        } catch (Throwable ignored) { }
     }
 
     /** Shell may be unable to read an app's /proc stat on some Android builds. */

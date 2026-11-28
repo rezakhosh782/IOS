@@ -46,6 +46,13 @@ public final class ShizukuBridgeManager {
     private DirectAdbConnection directAdb;
     private final AtomicBoolean directStarting = new AtomicBoolean();
     private volatile long lastDirectAutoRecoverAt;
+    private volatile long directAutoRecoverBackoffMs = 15_000L;
+    private final java.util.concurrent.ScheduledExecutorService directKeepalive =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "itamas-direct-keepalive");
+                t.setDaemon(true);
+                return t;
+            });
 
     private final java.util.concurrent.atomic.AtomicLong pairingGeneration = new java.util.concurrent.atomic.AtomicLong();
     private volatile boolean directSettingsSuspended;
@@ -107,13 +114,6 @@ public final class ShizukuBridgeManager {
                 try {
                     if (connectDirectAdbWithRetry(gen)) {
                         freshTransport = RootBridgeTransport.startAdb(app, directAdb);
-                        if (prefs.getBoolean("offline_tcpip_5555", false)) {
-                            try {
-                                if (directAdb.enableTcpip5555IfNeeded()) {
-                                    BridgeLog.info("direct_adb_tcpip_5555_enabled_post_launch");
-                                }
-                            } catch (Exception ignored) { }
-                        }
                         RootBridgeTransport ready = freshTransport;
                         worker.execute(() -> {
                             try {
@@ -157,6 +157,16 @@ public final class ShizukuBridgeManager {
                 if (endpoint != null && directAdb.connect(endpoint.host(), endpoint.port())) {
                     if (directAdb.enableTcpip5555IfNeeded()) {
                         BridgeLog.info("direct_adb_tcpip_5555_applied_live");
+                        Thread.sleep(800);
+                        RootBridgeTransport current = rootTransport;
+                        boolean alive = false;
+                        if (current != null) {
+                            try { current.status(); alive = true; } catch (Exception ignored2) { }
+                        }
+                        if (!alive && channel == PrivilegeChannelPreference.Channel.ADB && !directSettingsSuspended) {
+                            detachRootChannel();
+                            startDirectChannel();
+                        }
                     }
                 }
             } catch (Exception ignored) { }
@@ -178,15 +188,21 @@ public final class ShizukuBridgeManager {
         long deadline = android.os.SystemClock.elapsedRealtime() + 28_000;
         int attempts = 0;
         boolean usbDebugTried = false;
+        boolean tcpip5555Tried = false;
         java.util.HashSet<String> failedEndpoints = new java.util.HashSet<>();
         Exception lastFailure = null;
+        boolean stabilityApplied = false;
         boolean offlineTcpipEnabled = app.getSharedPreferences("direct_adb", 0)
-                .getBoolean("offline_tcpip_5555", false);
+                .getBoolean("offline_tcpip_5555", true);
         if (offlineTcpipEnabled) {
             try {
                 directAdb.disconnect();
                 directAdb.setTimeout(1, java.util.concurrent.TimeUnit.SECONDS);
                 if (directAdb.connect("127.0.0.1", 5555)) {
+                    directAdb.setTimeout(5, java.util.concurrent.TimeUnit.SECONDS);
+                    if (directAdb.applyStabilitySettings(app.getPackageName())) {
+                        BridgeLog.info("direct_adb_stability_settings_applied via=tcpip_5555");
+                    }
                     BridgeLog.info("direct_adb_connect_succeeded via=tcpip_5555");
                     return true;
                 }
@@ -244,6 +260,33 @@ public final class ShizukuBridgeManager {
                                 directAdb.disconnect();
                                 failedEndpoints.clear();
                                 Thread.sleep(600);
+                                continue;
+                            }
+                        }
+                        if (!stabilityApplied) {
+                            stabilityApplied = true;
+                            if (directAdb.applyStabilitySettings(app.getPackageName())) {
+                                BridgeLog.info("direct_adb_stability_settings_applied via=wireless");
+                            }
+                        }
+                        if (offlineTcpipEnabled && !tcpip5555Tried) {
+                            tcpip5555Tried = true;
+                            if (directAdb.enableTcpip5555IfNeeded()) {
+                                BridgeLog.info("direct_adb_tcpip_5555_enabled_pre_launch reconnecting=true");
+                                directAdb.disconnect();
+                                failedEndpoints.clear();
+                                Thread.sleep(750);
+                                try {
+                                    directAdb.setTimeout(2, java.util.concurrent.TimeUnit.SECONDS);
+                                    if (directAdb.connect("127.0.0.1", 5555)) {
+                                        BridgeLog.info("direct_adb_connect_succeeded via=tcpip_5555_post_enable");
+                                        return true;
+                                    }
+                                } catch (Exception ignoredTcp) {
+                                    try { directAdb.disconnect(); } catch (Exception ignored2) { }
+                                } finally {
+                                    directAdb.setTimeout(15, java.util.concurrent.TimeUnit.SECONDS);
+                                }
                                 continue;
                             }
                         }
@@ -305,13 +348,6 @@ public final class ShizukuBridgeManager {
                     if (directAdb == null) directAdb = new DirectAdbConnection(app);
                     if (!connectDirectAdbWithRetry(generation)) return;
                     transport = RootBridgeTransport.startAdb(app, directAdb);
-                    if (prefs.getBoolean("offline_tcpip_5555", false)) {
-                        try {
-                            if (directAdb.enableTcpip5555IfNeeded()) {
-                                BridgeLog.info("direct_adb_tcpip_5555_enabled_post_launch");
-                            }
-                        } catch (Exception ignored) { }
-                    }
                 }
                 RootBridgeTransport ready = transport;
                 worker.execute(() -> {
@@ -324,6 +360,7 @@ public final class ShizukuBridgeManager {
                 return;
             } catch (Exception error) {
                 if (transport != null) transport.close();
+                directAutoRecoverBackoffMs = Math.min(directAutoRecoverBackoffMs * 2L, 120_000L);
                 if (generation == privilegeGeneration.get())
                     status = "Direct connection unavailable. Open direct setup and check Wireless debugging.";
                 BridgeLog.info("direct_adb_start_failed type=" + error.getClass().getSimpleName() + " reason=" + BridgeFailure.describe(error));
@@ -450,6 +487,62 @@ public final class ShizukuBridgeManager {
         }
         SMSCommandExecutor.setPrivilegedSender(this::sendSms);
         DefaultCallAccount.setSubscriptionResolver(this::resolveSmsSubscription);
+        directKeepalive.scheduleWithFixedDelay(() -> {
+            try {
+                if (channel == PrivilegeChannelPreference.Channel.ADB && !directSettingsSuspended) {
+                    refreshBridgeStatus();
+                }
+            } catch (Throwable ignored) { }
+        }, 45L, 45L, java.util.concurrent.TimeUnit.SECONDS);
+        registerDirectWifiCallback();
+    }
+
+    private void registerDirectWifiCallback() {
+        try {
+            android.net.ConnectivityManager cm =
+                    (android.net.ConnectivityManager) app.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            android.net.NetworkRequest request = new android.net.NetworkRequest.Builder()
+                    .addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                    .build();
+            cm.registerNetworkCallback(request, new android.net.ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(android.net.Network network) {
+                    directAutoRecoverBackoffMs = 15_000L;
+                    lastDirectAutoRecoverAt = 0L;
+                    if (channel == PrivilegeChannelPreference.Channel.ADB
+                            && !directSettingsSuspended
+                            && !coordinator.connected()
+                            && !directStarting.get()) {
+                        android.content.SharedPreferences prefs = app.getSharedPreferences("direct_adb", 0);
+                        if (prefs.getBoolean("paired", false) || !prefs.getString("host", "").isEmpty()) {
+                            BridgeLog.info("direct_adb_wifi_available_recover");
+                            mainHandler.postDelayed(() -> {
+                                if (channel == PrivilegeChannelPreference.Channel.ADB
+                                        && !directSettingsSuspended
+                                        && !coordinator.connected()
+                                        && !directStarting.get()) {
+                                    startDirectChannel();
+                                }
+                            }, 1_500L);
+                        }
+                    }
+                }
+            });
+        } catch (Throwable ignored) { }
+    }
+
+    private boolean isWifiConnected() {
+        try {
+            android.net.ConnectivityManager cm =
+                    (android.net.ConnectivityManager) app.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            android.net.Network active = cm.getActiveNetwork();
+            if (active == null) return false;
+            android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+            return caps != null && caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     static ShizukuBridgeManager initialize(Context context) {
@@ -526,6 +619,7 @@ public final class ShizukuBridgeManager {
                 disconnectShizuku();
                 rootTransport = root;
                 coordinator.connect(root);
+                directAutoRecoverBackoffMs = 15_000L;
                 status = activePrivilegeLabel() + " Connected · " + root.status();
                 BridgeLog.info("root_bridge_connected " + status);
                 runPendingRootDialerRoleRequest(root);
@@ -1348,18 +1442,30 @@ public final class ShizukuBridgeManager {
     }
 
     void refreshBridgeStatus() {
-        if (!coordinator.connected() || !statusRefreshInFlight.compareAndSet(false, true)) return;
+        boolean canAutoRecoverDirect = !coordinator.connected()
+                && channel == PrivilegeChannelPreference.Channel.ADB
+                && !directSettingsSuspended
+                && !directStarting.get();
+        if ((!coordinator.connected() && !canAutoRecoverDirect)
+                || !statusRefreshInFlight.compareAndSet(false, true)) return;
         worker.execute(() -> {
             try {
                 if (!coordinator.connected() && channel == PrivilegeChannelPreference.Channel.ADB
                         && !directSettingsSuspended && !directStarting.get()) {
-                    long now = android.os.SystemClock.elapsedRealtime();
-                    if (now - lastDirectAutoRecoverAt >= 15_000L) {
-                        android.content.SharedPreferences prefs = app.getSharedPreferences("direct_adb", 0);
-                        if (prefs.getBoolean("paired", false) || !prefs.getString("host", "").isEmpty()) {
-                            lastDirectAutoRecoverAt = now;
-                            BridgeLog.info("direct_adb_auto_recover_triggered");
-                            startDirectChannel();
+                    RootBridgeTransport reattached = RootBridgeTransport.reconnectExisting(app);
+                    if (reattached != null) {
+                        connectRoot(reattached);
+                    } else {
+                        long now = android.os.SystemClock.elapsedRealtime();
+                        if (now - lastDirectAutoRecoverAt >= directAutoRecoverBackoffMs) {
+                            android.content.SharedPreferences prefs = app.getSharedPreferences("direct_adb", 0);
+                            boolean paired = prefs.getBoolean("paired", false) || !prefs.getString("host", "").isEmpty();
+                            boolean canReachAdb = isWifiConnected() || prefs.getBoolean("offline_tcpip_5555", true);
+                            if (paired && canReachAdb) {
+                                lastDirectAutoRecoverAt = now;
+                                BridgeLog.info("direct_adb_auto_recover_triggered backoff_ms=" + directAutoRecoverBackoffMs);
+                                startDirectChannel();
+                            }
                         }
                     }
                 }

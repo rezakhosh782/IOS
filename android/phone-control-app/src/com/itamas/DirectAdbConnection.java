@@ -67,7 +67,7 @@ final class DirectAdbConnection extends AbsAdbConnectionManager {
                  BufferedReader input = new BufferedReader(new InputStreamReader(query.openInputStream()))) {
                 state = input.readLine();
             }
-            if (!"0".equals(state == null ? "" : state.trim())) return false;
+            if ("1".equals(state == null ? "" : state.trim())) return false;
             try (io.github.muntashirakon.adb.AdbStream command = openStream(
                     "shell:settings put global adb_enabled 1")) {
                 try (InputStream response = command.openInputStream()) {
@@ -98,6 +98,36 @@ final class DirectAdbConnection extends AbsAdbConnectionManager {
                 }
             } catch (IOException ignoredRestart) {
                 // Switching adbd to tcpip:5555 may restart adbd and close the current socket.
+            }
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Automatically apply ADB stability settings during setup/connection so the user
+     * does not need to toggle Developer Options manually:
+     * - Disable ADB authorization timeout (adb_allowed_connection_time = 0)
+     * - Disable Phantom Process Killer / child process restrictions
+     * - Whitelist app from Doze & allow restricted settings
+     */
+    boolean applyStabilitySettings(String packageName) {
+        try {
+            String safePkg = packageName == null ? "" : packageName.replaceAll("[^a-zA-Z0-9._-]", "");
+            StringBuilder cmd = new StringBuilder("shell:");
+            cmd.append("settings put global adb_allowed_connection_time 0 2>/dev/null; ");
+            cmd.append("settings put global settings_enable_monitor_phantom_procs false 2>/dev/null; ");
+            cmd.append("device_config set_sync_disabled_for_tests persistent 2>/dev/null; ");
+            cmd.append("device_config put activity_manager max_phantom_processes 2147483647 2>/dev/null; ");
+            if (!safePkg.isEmpty()) {
+                cmd.append("dumpsys deviceidle whitelist +").append(safePkg).append(" 2>/dev/null; ");
+                cmd.append("cmd appops set ").append(safePkg).append(" ACCESS_RESTRICTED_SETTINGS allow 2>/dev/null; ");
+            }
+            cmd.append("echo ok");
+            try (io.github.muntashirakon.adb.AdbStream stream = openStream(cmd.toString());
+                 InputStream response = stream.openInputStream()) {
+                while (response.read() != -1) { /* drain output */ }
             }
             return true;
         } catch (Exception ignored) {

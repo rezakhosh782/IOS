@@ -2332,7 +2332,7 @@ public final class MainActivity extends Activity {
                 : "Open ADB port 5555 until the next reboot", 11, MUTED, Gravity.START), matchWithTop(2));
         offlineRow.addView(offlineCopy, weighted());
         Switch offlineSwitch = new Switch(this);
-        boolean offlineEnabled = getSharedPreferences("direct_adb", MODE_PRIVATE).getBoolean("offline_tcpip_5555", false);
+        boolean offlineEnabled = getSharedPreferences("direct_adb", MODE_PRIVATE).getBoolean("offline_tcpip_5555", true);
         offlineSwitch.setChecked(offlineEnabled);
         offlineSwitch.setThumbTintList(ColorStateList.valueOf(PRIMARY));
         offlineSwitch.setOnClickListener(v -> {
@@ -4568,10 +4568,10 @@ public final class MainActivity extends Activity {
         String bodyText = fa
                 ? "بعد از روشن و خاموش شدن این گوشی، به محض اینکه به یک شبکه‌ی وای‌فای وصل شود، صدای تماس خودش دوباره راه می‌افتد. هر وای‌فایی کافی است، حتی بدون اینترنت یا هات‌اسپات یک گوشی دیگر. تا آن موقع تماس‌ها را با همین گوشی جواب می‌دهید؛ پیامک و زنگ خوردن تماس روی آیفون در هر حال کار می‌کند.\n\n"
                   + "اگر این را روشن کنید، آی‌تماس بعد از هر روشن و خاموش شدن پورت شبکه‌ی ۵۵۵۵ برای adb را هم باز می‌کند (تا روشن و خاموش شدن بعدی) تا صدای تماس حتی بدون هیچ وای‌فایی هم راه بیفتد. adb آنجا هم کلید مجاز می‌خواهد.\n\n"
-                  + "به‌طور پیش‌فرض خاموش است. اگر بعداً خاموشش کنید، پورت در روشن و خاموش شدن بعدی بسته می‌شود."
+                  + "به‌طور پیش‌فرض روشن است. اگر بعداً خاموشش کنید، پورت در روشن و خاموش شدن بعدی بسته می‌شود."
                 : "After restarting this phone, call audio automatically resumes as soon as it connects to any Wi-Fi network (even without internet or another phone's hotspot). Until then, SMS and incoming call alerts on iPhone still work.\n\n"
                   + "If you enable this option, iTamas also opens ADB network port 5555 (until the next reboot) so call audio can start even without any Wi-Fi network. ADB still requires an authorized key.\n\n"
-                  + "This is off by default. If you disable it later, the port closes on the next reboot.";
+                  + "This is on by default. If you disable it later, the port closes on the next reboot.";
         TextView body = label(bodyText, 13, MUTED, Gravity.CENTER);
         body.setLineSpacing(dp(4), 1f);
         content.addView(body, matchWithTop(12));
