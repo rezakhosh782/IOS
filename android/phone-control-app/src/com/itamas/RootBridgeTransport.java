@@ -68,15 +68,17 @@ final class RootBridgeTransport implements PrivilegedBridgeCoordinator.Transport
         String token = randomToken();
         File lease = File.createTempFile("direct-bridge-", ".lease", context.getNoBackupFilesDir());
         String remoteLog = "/data/local/tmp/itamas-direct-" + port + ".log";
-        // Read the secret from encrypted ADB stdin, then start the helper in its
-        // own session. Losing the wireless ADB socket must not hang up the PCM
-        // helper. The helper still watches our PID and accepts authenticated
-        // localhost requests; close() explicitly asks it to shut down.
-        String command = "shell:exec 3<&0; ITAMAS_DIRECT_OWNER='" + shellEscape(context.getPackageName())
+        String tokenFile = "/data/local/tmp/itamas-tok-" + port;
+        // Read the secret from encrypted ADB stdin into a 0600 file, then launch the
+        // helper fully detached (ignoring HUP/PIPE, new session via setsid, and exiting
+        // the parent ADB shell immediately) so adbd teardown or Wi-Fi sleep never kills it.
+        String command = "shell:umask 077; IFS= read -r _tok || exit 1; printf '%s\n' \"$_tok\" >'" + tokenFile + "'; "
+                + "trap '' HUP PIPE; ITAMAS_DIRECT_OWNER='" + shellEscape(context.getPackageName())
+                + "' ITAMAS_TOKEN_FILE='" + tokenFile
                 + "' CLASSPATH='" + shellEscape(context.getApplicationInfo().sourceDir)
                 + "' /system/bin/toybox setsid /system/bin/app_process /system/bin com.itamas.DirectBridgeMain '"
                 + shellEscape(context.getPackageName()) + "' " + port + " 0"
-                + " <&3 3<&- >'" + remoteLog + "' 2>&1 & exec 3<&-; wait";
+                + " <'" + tokenFile + "' >'" + remoteLog + "' 2>&1 & exit 0";
         io.github.muntashirakon.adb.AdbStream stream = adb.openStream(command);
         RootBridgeTransport transport = new RootBridgeTransport(null, port, token, lease);
         transport.adbStream = stream;
@@ -106,6 +108,8 @@ final class RootBridgeTransport implements PrivilegedBridgeCoordinator.Transport
                             .putInt("bridge_port", port)
                             .putString("bridge_token", token)
                             .apply();
+                    try { stream.close(); } catch (IOException ignored) { }
+                    transport.adbStream = null;
                     return transport;
                 }
                 catch (Exception unavailable) { Thread.sleep(150); }

@@ -45,6 +45,7 @@ public final class ShizukuBridgeManager {
     private volatile RootBridgeTransport rootTransport;
     private DirectAdbConnection directAdb;
     private final AtomicBoolean directStarting = new AtomicBoolean();
+    private volatile long lastDirectAutoRecoverAt;
 
     private final java.util.concurrent.atomic.AtomicLong pairingGeneration = new java.util.concurrent.atomic.AtomicLong();
     private volatile boolean directSettingsSuspended;
@@ -795,6 +796,9 @@ public final class ShizukuBridgeManager {
                 }
             }
         }
+        if (manager.channel == PrivilegeChannelPreference.Channel.ADB && !manager.directSettingsSuspended) {
+            manager.startDirectChannel();
+        }
         return false;
     }
 
@@ -1347,6 +1351,18 @@ public final class ShizukuBridgeManager {
         if (!coordinator.connected() || !statusRefreshInFlight.compareAndSet(false, true)) return;
         worker.execute(() -> {
             try {
+                if (!coordinator.connected() && channel == PrivilegeChannelPreference.Channel.ADB
+                        && !directSettingsSuspended && !directStarting.get()) {
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    if (now - lastDirectAutoRecoverAt >= 15_000L) {
+                        android.content.SharedPreferences prefs = app.getSharedPreferences("direct_adb", 0);
+                        if (prefs.getBoolean("paired", false) || !prefs.getString("host", "").isEmpty()) {
+                            lastDirectAutoRecoverAt = now;
+                            BridgeLog.info("direct_adb_auto_recover_triggered");
+                            startDirectChannel();
+                        }
+                    }
+                }
                 if (coordinator.connected()) {
                     long generation = coordinator.connectionGeneration();
                     String report = coordinator.refreshStatus();
@@ -1386,7 +1402,14 @@ public final class ShizukuBridgeManager {
                     }
                     if (!localAlive) {
                         detachRootChannel();
-                        status = "Direct connection unavailable. Open direct setup and check Wireless debugging.";
+                        if (!directSettingsSuspended) {
+                            lastDirectAutoRecoverAt = android.os.SystemClock.elapsedRealtime();
+                            status = "Direct audio bridge disconnected. Reconnecting automatically…";
+                            BridgeLog.info("direct_adb_dead_auto_restarting");
+                            startDirectChannel();
+                        } else {
+                            status = "Direct connection unavailable. Open direct setup and check Wireless debugging.";
+                        }
                     }
                 }
             } finally {

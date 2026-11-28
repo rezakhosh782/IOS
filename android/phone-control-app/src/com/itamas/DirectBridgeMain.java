@@ -24,6 +24,11 @@ public final class DirectBridgeMain {
             if (Looper.myLooper() == null) Looper.prepareMainLooper();
             BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
             String token = input.readLine();
+            try { input.close(); } catch (Throwable ignored) { }
+            try {
+                String tf = System.getenv("ITAMAS_TOKEN_FILE");
+                if (tf != null && !tf.isEmpty()) new File(tf).delete();
+            } catch (Throwable ignored) { }
             if (token == null || !token.matches("[0-9a-f]{48}")) throw new SecurityException("Invalid token");
             retirePreviousDirectOwner(args[0]);
             writePidFile(args[0]);

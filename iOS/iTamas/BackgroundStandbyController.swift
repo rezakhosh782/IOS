@@ -918,6 +918,15 @@ enum CallNotificationTruth {
         if let slotIndex, slotIndex >= 0 { parts.append("SIM \(slotIndex + 1)") }
         return parts.joined(separator: " · ")
     }
+
+    static func missedBody(number: String?, callerName: String?) -> String {
+        let number = number.flatMap { $0.isEmpty ? nil : $0 } ?? L10n.t("Unknown number")
+        let name = callerName.flatMap { $0.isEmpty ? nil : $0 }
+        if let name, name != number {
+            return name
+        }
+        return number
+    }
 }
 
 /// App Send local notifications after module incoming calls are detected in the background; do not rely APNs Or a remote server.
@@ -998,8 +1007,7 @@ final class IncomingCallNotifier {
             guard (call.endedAt ?? call.updatedAt).timeIntervalSinceReferenceDate >= launchedAt.timeIntervalSinceReferenceDate,
                   CallNotificationTruth.isMissed(call), let key = CallNotificationTruth.key(info),
                   !missedIDs.contains(key), missedTasks[key] == nil else { continue }
-            let body = CallNotificationTruth.body(number: call.number, callerName: callerName(call.number),
-                slotIndex: call.slotIndex ?? call.slotID)
+            let body = CallNotificationTruth.missedBody(number: call.number, callerName: callerName(call.number))
             missedTasks[key] = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(2))
                 guard let self else { return }
@@ -1013,7 +1021,7 @@ final class IncomingCallNotifier {
                     return
                 }
                 let content = UNMutableNotificationContent()
-                content.title = "iTamas Missed Call"
+                content.title = L10n.t("Missed Call")
                 content.body = body
                 content.userInfo = info.merging(["event": "missed_call"]) { _, new in new }
                 content.categoryIdentifier = "AIRSIM_MISSED_CALL"
