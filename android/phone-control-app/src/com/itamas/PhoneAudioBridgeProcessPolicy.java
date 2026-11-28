@@ -35,12 +35,20 @@ final class PhoneAudioBridgeProcessPolicy {
                 hasExpectedRoute = true;
             }
         }
-        if (!hasMainClass || !hasListenPort || !hasExpectedRoute) return false;
+        boolean hasDirectAudioEnv = false;
+        boolean hasPackageClasspath = false;
         for (String entry : processEnvironment.split("\0", -1)) {
+            if ("ITAMAS_DIRECT_AUDIO=1".equals(entry)) hasDirectAudioEnv = true;
             if (!entry.startsWith("CLASSPATH=")) continue;
-            File parent = new File(entry.substring("CLASSPATH=".length())).getParentFile();
-            if (parent != null && parent.getName().startsWith(packageName + "-")) return true;
+            String cp = entry.substring("CLASSPATH=".length());
+            File parent = new File(cp).getParentFile();
+            if ((parent != null && parent.getName().startsWith(packageName + "-"))
+                    || cp.contains("/" + packageName + "-")) {
+                hasPackageClasspath = true;
+            }
         }
-        return false;
+        if (!hasPackageClasspath) return false;
+        if (hasMainClass && hasListenPort && hasExpectedRoute) return true;
+        return hasDirectAudioEnv;
     }
 }

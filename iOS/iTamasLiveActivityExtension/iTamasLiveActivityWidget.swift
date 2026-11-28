@@ -395,7 +395,6 @@ struct iTamasLiveActivityWidget: Widget {
     @ViewBuilder
     private func bridgeAttentionSummary(_ state: iTamasCallActivityAttributes.ContentState) -> some View {
         let sender = nonEmpty(state.latestSMSName)
-        let snippet = nonEmpty(state.latestSMSSnippet)
         let missedNames = (state.missedCallNames ?? []).filter { !$0.isEmpty }
         if sender != nil || (state.missedCallCount ?? 0) > 0 {
             VStack(alignment: .leading, spacing: 3) {
@@ -403,9 +402,6 @@ struct iTamasLiveActivityWidget: Widget {
                     HStack(spacing: 4) {
                         Image(systemName: "message.fill").foregroundStyle(.green)
                         Text(sender).fontWeight(.semibold).lineLimit(1)
-                        if let snippet {
-                            Text("· \(snippet)").foregroundStyle(.white.opacity(0.76)).lineLimit(1)
-                        }
                     }
                 }
                 if let count = state.missedCallCount, count > 0 {

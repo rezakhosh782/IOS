@@ -322,13 +322,21 @@ public final class ShizukuBridgeUserService extends Binder {
             }
             // A supervisor must own the bridge before it can retire any PCM
             // process. Root and Shizuku must never kill each other's live child.
-            if (bridgeOwnership == null) {
-                // A previous external Shizuku daemon may still hold the legacy
-                // AirSIM socket after an upgrade. This namespace is owned by
-                // iTamas; stale same-package PCM children are retired below.
-                bridgeOwnership = new android.net.LocalServerSocket("itamas-pcm-owner-v2-" + packageName);
-            }
             stopStaleAudioBridges();
+            if (bridgeOwnership == null) {
+                try {
+                    bridgeOwnership = new android.net.LocalServerSocket("itamas-pcm-owner-v2-" + packageName);
+                } catch (IOException busySocket) {
+                    // Retry once after brief settle; if an orphaned socket lingers from an older APK
+                    // before reboot, stale PCM children are already retired above so proceed safely.
+                    try { Thread.sleep(250); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                    try {
+                        bridgeOwnership = new android.net.LocalServerSocket("itamas-pcm-owner-v2-" + packageName);
+                    } catch (IOException stillBusy) {
+                        Log.w(TAG, "ownership_socket_busy_proceeding");
+                    }
+                }
+            }
             List<String> command = new ArrayList<>();
             command.add("/system/bin/app_process");
             command.add("/system/bin");

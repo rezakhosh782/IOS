@@ -136,6 +136,8 @@ final class SetupWizardOverlay extends FrameLayout {
         pillBg.setCornerRadius(dp(18));
         langBtn.setBackground(pillBg);
         langBtn.setOnClickListener(v -> host.onLanguageToggled());
+        langBtn.setVisibility(View.INVISIBLE);
+        langBtn.setClickable(false);
         topBar.addView(langBtn);
 
         root.addView(topBar, new LinearLayout.LayoutParams(
@@ -227,6 +229,7 @@ final class SetupWizardOverlay extends FrameLayout {
 
         boolean canGoBack = !(mode == 0 && index == 0);
         backBtn.setVisibility(canGoBack ? View.VISIBLE : View.INVISIBLE);
+        langBtn.setVisibility(View.INVISIBLE);
 
         renderDots();
         updateButtons(fa);
@@ -383,11 +386,11 @@ final class SetupWizardOverlay extends FrameLayout {
             LinearLayout.LayoutParams lrLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lrLp.topMargin = dp(20);
-            langRow.addView(languageOptionCard("فارسی", "Persian", fa, () -> host.onLanguageSelected("fa")),
+            langRow.addView(languageOptionCard("فارسی", null, fa, () -> host.onLanguageSelected("fa")),
                     new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             View gap = new View(getContext());
             langRow.addView(gap, new LinearLayout.LayoutParams(dp(12), 1));
-            langRow.addView(languageOptionCard("English", "انگلیسی", !fa, () -> host.onLanguageSelected("en")),
+            langRow.addView(languageOptionCard("English", null, !fa, () -> host.onLanguageSelected("en")),
                     new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             box.addView(langRow, lrLp);
         }
@@ -452,15 +455,17 @@ final class SetupWizardOverlay extends FrameLayout {
         t.setTextColor(selected ? accent : textPrimary);
         t.setTypeface(host.boldFont());
         card.addView(t);
-        TextView s = new TextView(getContext());
-        s.setText(subtitle);
-        s.setTextSize(12);
-        s.setTextColor(textMuted);
-        s.setTypeface(host.regularFont());
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = dp(4);
-        card.addView(s, slp);
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView s = new TextView(getContext());
+            s.setText(subtitle);
+            s.setTextSize(12);
+            s.setTextColor(textMuted);
+            s.setTypeface(host.regularFont());
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.topMargin = dp(4);
+            card.addView(s, slp);
+        }
         card.setOnClickListener(v -> onClick.run());
         return card;
     }

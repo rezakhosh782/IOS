@@ -42,7 +42,9 @@ class TcpChannel implements AdbChannel {
         this.mPort = port;
         this.mKeyPair = Objects.requireNonNull(keyPair);
         try {
-            this.mSocket = new Socket(host, port);
+            Socket sock = new Socket();
+            sock.connect(new java.net.InetSocketAddress(host, port), 4000);
+            this.mSocket = sock;
         } catch (Throwable th) {
             //noinspection UnnecessaryInitCause
             throw (IOException) new IOException().initCause(th);
@@ -82,7 +84,10 @@ class TcpChannel implements AdbChannel {
             SSLContext sslContext = SslUtils.getSslContext(mKeyPair);
             SSLSocket tlsSocket = (SSLSocket) sslContext.getSocketFactory()
                     .createSocket(mSocket, mHost, mPort, true);
+            int prevTimeout = mSocket.getSoTimeout();
+            tlsSocket.setSoTimeout(6000);
             tlsSocket.startHandshake();
+            tlsSocket.setSoTimeout(prevTimeout);
             mTlsInputStream = tlsSocket.getInputStream();
             mTlsOutputStream = tlsSocket.getOutputStream();
             mIsTls = true;

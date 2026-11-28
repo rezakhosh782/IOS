@@ -567,8 +567,23 @@ public final class VoBLEGattServer implements AutoCloseable {
                             + (value == null ? 0 : value.length));
                     if (PAIRING_UUID.equals(characteristic.getUuid())) acceptMessage(
                             id, value, VoBLEProtocol.MESSAGE_PAIRING);
-                    else if (CONTROL_RX_UUID.equals(characteristic.getUuid())) acceptMessage(
-                            id, value, VoBLEProtocol.MESSAGE_CONTROL);
+                    else if (CONTROL_RX_UUID.equals(characteristic.getUuid())) {
+                        if (!channel.isReady(id)) {
+                            com.itamas.BridgeLog.info("voble_control_unauthenticated_reject_and_drop");
+                            status = BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION;
+                            final BluetoothDevice stalePeer = device;
+                            final long kickToken = token;
+                            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                                synchronized (VoBLEGattServer.this) {
+                                    if (isCurrent(kickToken) && server != null && !channel.isReady(id)) {
+                                        try { server.cancelConnection(stalePeer); } catch (RuntimeException ignored) { }
+                                    }
+                                }
+                            }, 120L);
+                        } else {
+                            acceptMessage(id, value, VoBLEProtocol.MESSAGE_CONTROL);
+                        }
+                    }
                     else if (AUDIO_UPLINK_UUID.equals(characteristic.getUuid())) {
                         if (value.length == 2 && !channel.isReady(id)) {
                             com.itamas.BridgeLog.info("voble_stale_gatt_cache_detected bytes=2 channel=audio");

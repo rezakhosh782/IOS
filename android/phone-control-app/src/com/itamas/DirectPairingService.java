@@ -94,10 +94,21 @@ public final class DirectPairingService extends Service {
             return;
         }
         long now = SystemClock.elapsedRealtime();
-        if (now >= deadline) { finish("Paired, but the audio service did not start. Check diagnostics in iTamas."); return; }
-        if (now - lastRetryAt >= 12_000L && !bridge.isDirectConnecting()) {
+        if (now >= deadline) {
+            finish("Paired, but the audio service did not start (" + bridge.status() + ")");
+            return;
+        }
+        if (now - lastRetryAt >= 6_000L && !bridge.isDirectConnecting()) {
             lastRetryAt = now;
-            bridge.reconnectDirect();
+            String st = bridge.status();
+            if (st != null && (st.contains("failed") || st.contains("unavailable"))) {
+                update("Paired. Connecting automatically… (" + st + ")", false, true);
+            }
+            if (bridge.privilegeConnected() && !bridge.bridgeRunning()) {
+                ShizukuBridgeManager.ensureAudioBridgeReady(DirectPairingService.this);
+            } else {
+                bridge.reconnectDirect();
+            }
         }
         handler.postDelayed(this, 1000);
     }};

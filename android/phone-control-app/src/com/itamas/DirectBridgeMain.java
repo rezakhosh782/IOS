@@ -26,11 +26,17 @@ public final class DirectBridgeMain {
             String token = input.readLine();
             if (token == null || !token.matches("[0-9a-f]{48}")) throw new SecurityException("Invalid token");
             retirePreviousDirectOwner(args[0]);
-            try {
-                new ProcessBuilder("cmd", "appops", "set", args[0], "ACCESS_RESTRICTED_SETTINGS", "allow")
-                        .redirectErrorStream(true).start().waitFor();
-            } catch (Throwable ignored) { }
+            writePidFile(args[0]);
             System.setProperty("itamas.direct.audio", "true");
+            Thread appOpsThread = new Thread(() -> {
+                try {
+                    Process p = new ProcessBuilder("cmd", "appops", "set", args[0], "ACCESS_RESTRICTED_SETTINGS", "allow")
+                            .redirectErrorStream(true).start();
+                    p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (Throwable ignored) { }
+            }, "itamas-direct-appops");
+            appOpsThread.setDaemon(true);
+            appOpsThread.start();
             service = new ShizukuBridgeUserService(RootBridgeMain.appContext(args[0]));
             ShizukuBridgeUserService active = service;
             Thread serverThread = new Thread(() -> {
@@ -107,42 +113,76 @@ public final class DirectBridgeMain {
         } catch (Exception ignored) { return ""; }
     }
 
-    /** Recover only orphaned iTamas DirectBridgeMain shell processes before claiming PCM. */
+    private static File pidFile(String packageName) {
+        return new File("/data/local/tmp/itamas-direct-" + packageName.replaceAll("[^a-zA-Z0-9._-]", "_") + ".pid");
+    }
+
+    private static void writePidFile(String packageName) {
+        try {
+            Files.write(pidFile(packageName).toPath(),
+                    String.valueOf(android.os.Process.myPid()).getBytes(StandardCharsets.UTF_8));
+        } catch (Throwable ignored) { }
+    }
+
+    /** Recover ALL orphaned iTamas shell bridge processes (even if app_process rewrote /proc/pid/cmdline). */
     private static void retirePreviousDirectOwner(String packageName) throws Exception {
         int self = android.os.Process.myPid();
-        File[] entries = new File("/proc").listFiles();
-        if (entries == null) return;
-        java.util.ArrayList<Integer> stale = new java.util.ArrayList<>();
-        for (File entry : entries) {
-            int pid;
-            try { pid = Integer.parseInt(entry.getName()); }
-            catch (NumberFormatException ignored) { continue; }
-            if (pid == self) continue;
-            try {
-                String status = new String(Files.readAllBytes(new File(entry, "status").toPath()),
-                        StandardCharsets.UTF_8);
-                if (!status.matches("(?s).*\\nUid:\\s+2000\\s+.*")) continue;
-                String command = new String(Files.readAllBytes(new File(entry, "cmdline").toPath()),
-                        StandardCharsets.UTF_8);
-                String[] parts = command.split("\\0", -1);
-                for (int i = 0; i + 1 < parts.length; i++) {
-                    if ("com.itamas.DirectBridgeMain".equals(parts[i])
-                            && packageName.equals(parts[i + 1])) {
-                        stale.add(pid);
-                        break;
-                    }
+        java.util.LinkedHashSet<Integer> stale = new java.util.LinkedHashSet<>();
+        try {
+            File pf = pidFile(packageName);
+            if (pf.exists()) {
+                int prevPid = Integer.parseInt(new String(Files.readAllBytes(pf.toPath()), StandardCharsets.UTF_8).trim());
+                if (prevPid > 0 && prevPid != self && new File("/proc/" + prevPid).exists()) {
+                    stale.add(prevPid);
                 }
-            } catch (Exception ignored) { /* /proc hides processes outside shell visibility */ }
+            }
+        } catch (Throwable ignored) { }
+
+        File[] entries = new File("/proc").listFiles();
+        if (entries != null) {
+            String ownerEnv = "ITAMAS_DIRECT_OWNER=" + packageName;
+            for (File entry : entries) {
+                int pid;
+                try { pid = Integer.parseInt(entry.getName()); }
+                catch (NumberFormatException ignored) { continue; }
+                if (pid == self) continue;
+                try {
+                    String status = new String(Files.readAllBytes(new File(entry, "status").toPath()),
+                            StandardCharsets.UTF_8);
+                    if (!status.matches("(?s).*\\nUid:\\s+2000\\s+.*")) continue;
+                    boolean matched = false;
+                    try {
+                        String command = new String(Files.readAllBytes(new File(entry, "cmdline").toPath()),
+                                StandardCharsets.UTF_8);
+                        if (command.contains("com.itamas.DirectBridgeMain")
+                                || command.contains("com.airsim.bridge.PhoneAudioBridge")) {
+                            matched = true;
+                        }
+                    } catch (Exception ignored) { }
+                    if (!matched) {
+                        try {
+                            String env = new String(Files.readAllBytes(new File(entry, "environ").toPath()),
+                                    StandardCharsets.UTF_8);
+                            for (String kv : env.split("\0", -1)) {
+                                if (ownerEnv.equals(kv)) { matched = true; break; }
+                                if (kv.startsWith("CLASSPATH=") && kv.contains("/" + packageName + "-")) {
+                                    matched = true; break;
+                                }
+                            }
+                        } catch (Exception ignored) { }
+                    }
+                    if (matched) stale.add(pid);
+                } catch (Exception ignored) { /* /proc hides processes outside shell visibility */ }
+            }
         }
         for (int pid : stale) {
             System.err.println("direct_stale_owner_retired pid=" + pid);
-            android.os.Process.killProcess(pid);
+            try { android.os.Process.killProcess(pid); } catch (Throwable ignored) { }
         }
-        long deadline = System.nanoTime() + 2_000_000_000L;
+        long deadline = System.nanoTime() + 2_500_000_000L;
         while (!stale.isEmpty() && System.nanoTime() < deadline) {
             stale.removeIf(pid -> !new File("/proc/" + pid).exists());
             if (!stale.isEmpty()) Thread.sleep(40);
         }
-        if (!stale.isEmpty()) throw new java.io.IOException("stale_direct_owner_did_not_exit");
     }
 }

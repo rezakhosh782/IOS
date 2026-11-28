@@ -83,12 +83,18 @@ public final class ShizukuBridgeManager {
                     throw new java.io.IOException("pairing_rejected");
                 if (attempt != pairingGeneration.get()) return;
                 android.content.SharedPreferences prefs = app.getSharedPreferences("direct_adb", 0);
-                prefs.edit().putBoolean("paired", true).apply();
+                prefs.edit()
+                        .putBoolean("paired", true)
+                        .remove("bridge_port")
+                        .remove("bridge_token")
+                        .apply();
                 BridgeLog.info("direct_adb_pair_succeeded");
                 mainHandler.post(() -> {
                     if (attempt == pairingGeneration.get()) result.accept("Paired. Connecting automatically…");
                 });
-                // Immediately connect on this same worker without extra thread hops or stale-port reuse.
+                // Give adbd ~450ms to persist the newly paired key before TLS connect.
+                try { Thread.sleep(450); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); return; }
+                if (attempt != pairingGeneration.get()) return;
                 channel = PrivilegeChannelPreference.Channel.ADB;
                 PrivilegeChannelPreference.set(app, PrivilegeChannelPreference.Channel.ADB);
                 directSettingsSuspended = false;
@@ -121,8 +127,9 @@ public final class ShizukuBridgeManager {
                 } catch (Exception connErr) {
                     if (freshTransport != null) freshTransport.close();
                     directStarting.set(false);
+                    String reason = connErr.getMessage() != null ? connErr.getMessage() : connErr.getClass().getSimpleName();
                     if (gen == privilegeGeneration.get())
-                        status = "Direct connection unavailable. Open direct setup and check Wireless debugging.";
+                        status = "Direct connection failed: " + reason;
                     BridgeLog.info("direct_adb_post_pair_connect_failed type=" + connErr.getClass().getSimpleName()
                             + " reason=" + BridgeFailure.describe(connErr));
                 }
@@ -167,8 +174,10 @@ public final class ShizukuBridgeManager {
 
     /** Wireless-debugging pairing and the separate connect service are published asynchronously. */
     private boolean connectDirectAdbWithRetry(long generation) throws Exception {
-        long deadline = android.os.SystemClock.elapsedRealtime() + 20_000;
+        long deadline = android.os.SystemClock.elapsedRealtime() + 28_000;
         int attempts = 0;
+        boolean usbDebugTried = false;
+        java.util.HashSet<String> failedEndpoints = new java.util.HashSet<>();
         Exception lastFailure = null;
         boolean offlineTcpipEnabled = app.getSharedPreferences("direct_adb", 0)
                 .getBoolean("offline_tcpip_5555", false);
@@ -192,8 +201,9 @@ public final class ShizukuBridgeManager {
             attempts++;
             long remaining = deadline - android.os.SystemClock.elapsedRealtime();
             LocalAdbDiscovery.Endpoint endpoint = null;
+            if (attempts % 3 == 1) failedEndpoints.clear();
             try {
-                endpoint = LocalAdbDiscovery.find(app, false, Math.min(2500L, remaining));
+                endpoint = LocalAdbDiscovery.find(app, false, Math.min(3000L, remaining), failedEndpoints);
             } catch (Exception error) {
                 if (error instanceof InterruptedException) {
                     Thread.currentThread().interrupt();
@@ -208,35 +218,48 @@ public final class ShizukuBridgeManager {
                     directAdb.disconnect();
                     directAdb.setTimeout(3, java.util.concurrent.TimeUnit.SECONDS);
                     boolean connected = false;
-                    if (!"127.0.0.1".equals(endpoint.host())) {
-                        try {
-                            connected = directAdb.connect("127.0.0.1", endpoint.port());
-                        } catch (io.github.muntashirakon.adb.AdbPairingRequiredException pairingErr) {
-                            throw pairingErr;
-                        } catch (Exception ignoredLoopback) {
-                            try { directAdb.disconnect(); } catch (Exception ignored) { }
-                        }
-                    }
-                    if (!connected) {
+                    try {
                         connected = directAdb.connect(endpoint.host(), endpoint.port());
+                    } catch (io.github.muntashirakon.adb.AdbPairingRequiredException pairingErr) {
+                        throw pairingErr;
+                    } catch (Exception primaryErr) {
+                        lastFailure = primaryErr;
+                        if (!"127.0.0.1".equals(endpoint.host())) {
+                            try {
+                                directAdb.disconnect();
+                                connected = directAdb.connect("127.0.0.1", endpoint.port());
+                            } catch (io.github.muntashirakon.adb.AdbPairingRequiredException pairingErr) {
+                                throw pairingErr;
+                            } catch (Exception ignoredLoopback) {
+                                try { directAdb.disconnect(); } catch (Exception ignored) { }
+                            }
+                        }
                     }
                     if (connected) {
-                        if (directAdb.enableUsbDebuggingIfNeeded()) {
-                            BridgeLog.info("direct_adb_usb_debugging_enabled reconnecting=true");
-                            directAdb.disconnect();
-                            Thread.sleep(600);
-                            continue;
+                        if (!usbDebugTried) {
+                            usbDebugTried = true;
+                            if (directAdb.enableUsbDebuggingIfNeeded()) {
+                                BridgeLog.info("direct_adb_usb_debugging_enabled reconnecting=true");
+                                directAdb.disconnect();
+                                failedEndpoints.clear();
+                                Thread.sleep(600);
+                                continue;
+                            }
                         }
-                        BridgeLog.info("direct_adb_connect_succeeded attempts=" + attempts);
+                        BridgeLog.info("direct_adb_connect_succeeded attempts=" + attempts + " port=" + endpoint.port());
                         return true;
                     }
-                    lastFailure = new java.io.IOException("adb_connect_rejected");
+                    failedEndpoints.add(endpoint.host() + ":" + endpoint.port());
+                    lastFailure = new java.io.IOException("adb_connect_rejected:" + endpoint.port());
                 } catch (io.github.muntashirakon.adb.AdbPairingRequiredException error) {
-                    throw error;
+                    lastFailure = error;
+                    // Right after pairing, adbd may take a moment to commit the new key; retry a few times.
+                    if (attempts >= 5) throw error;
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     throw interrupted;
                 } catch (java.io.IOException error) {
+                    failedEndpoints.add(endpoint.host() + ":" + endpoint.port());
                     lastFailure = error;
                 } finally {
                     directAdb.setTimeout(15, java.util.concurrent.TimeUnit.SECONDS);

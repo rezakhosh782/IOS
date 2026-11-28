@@ -343,6 +343,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
     private var explicitPairingPeripheral: UUID?
     private var deviceInformationRevision: UInt64 = 0
     private var deviceInformationRequestInFlight = false
+    private var consecutiveMetadataFailures = 0
     private var deviceInformationRefreshTask: Task<Void, Never>?
     private var rssiSamplingTask: Task<Void, Never>?
     private var applicationIsBackground = UIApplication.shared.applicationState == .background
@@ -397,6 +398,15 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         if !value || addressRecoveryIdentity != nil, let peripheral {
             scheduleConnectionTimeout(for: peripheral)
         }
+        if !value && state == .ready {
+            if peripheral == nil || peripheral?.state != .connected {
+                recoverFromStaleReadyConnection(reason: "Bluetooth disconnected in background")
+            } else {
+                Task { [weak self] in
+                    await self?.refreshDeviceInformation(preserveCachedUntilResponse: true, lightweight: true)
+                }
+            }
+        }
     }
 
     func stop() {
@@ -439,9 +449,10 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         if !preserveCachedUntilResponse { deviceInformation = nil }
         do {
             let response = try await send(command: lightweight ? "device_metrics" : "device_info", callID: "", generation: 0,
-                                          fields: ["number": ""], timeout: .seconds(30))
+                                          fields: ["number": ""], timeout: lightweight ? .seconds(3) : .seconds(5))
             guard response.success, state == .ready, authenticatedIdentity == identity, sessionID == session,
                   deviceInformationRevision == revision else { return }
+            consecutiveMetadataFailures = 0
             let payload = Data(response.detail.utf8)
             if lightweight, let current = deviceInformation {
                 let merged = try AndroidAgentMetadata.mergingMetrics(payload, expectedID: identity, into: current)
@@ -461,6 +472,13 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
             if !preserveCachedUntilResponse, sessionID == session, deviceInformationRevision == revision {
                 deviceInformation = nil
             }
+            if state == .ready, sessionID == session {
+                consecutiveMetadataFailures += 1
+                let linkLost = peripheral == nil || peripheral?.state != .connected
+                if linkLost || consecutiveMetadataFailures >= 2 {
+                    recoverFromStaleReadyConnection(reason: "Bluetooth connection lost. Reconnecting…")
+                }
+            }
         }
     }
 
@@ -468,7 +486,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         guard state == .ready, let identity = authenticatedIdentity else { throw VoBLECentralError.notReady }
         let session = sessionID
         let response = try await send(command: "device_info", callID: "", generation: 0,
-                                      fields: ["number": ""], timeout: .seconds(30))
+                                      fields: ["number": ""], timeout: .seconds(5))
         guard state == .ready, authenticatedIdentity == identity, sessionID == session else {
             throw VoBLECentralError.disconnected
         }
@@ -842,7 +860,22 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         } else { restoreOrScan() }
     }
 
+    private func recoverFromStaleReadyConnection(reason: String) {
+        guard state == .ready else { return }
+        traceConnectionEvent(phase: "stale_ready_connection_recovered",
+            title: "Resetting unresponsive Bluetooth link",
+            fields: ["failures": String(consecutiveMetadataFailures)], isFailure: true)
+        consecutiveMetadataFailures = 0
+        failPending(with: VoBLECentralError.disconnected)
+        cancelCurrentConnection()
+        resetConnection()
+        onDisconnected?()
+        apply(.disconnected(reason))
+        if enabled, reconnectBarrier.permitsConnection { restoreOrScan() }
+    }
+
     private func resetConnection(keepingPeripheral: Bool = false) {
+        consecutiveMetadataFailures = 0
         rssiSamplingTask?.cancel(); rssiSamplingTask = nil
         bluetoothSignalLevel = nil
         bluetoothRSSI = nil
@@ -1175,6 +1208,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
                 tag: envelope.authenticationTag, key: keys.control),
                   replayWindow.accept(nonce: envelope.nonce,
                     timestamp: Date(timeIntervalSince1970: Double(timestamp) / 1_000)) else { throw VoBLECentralError.authenticationFailed }
+            consecutiveMetadataFailures = 0
             if envelope.command == "response", let requestID = body["request_id"] as? String {
                 commandMailbox.resolve(VoBLEControlResponse(
                     requestID: requestID, generation: envelope.generation,
@@ -1554,7 +1588,12 @@ extension VoBLECentralController: @preconcurrency CBPeripheralDelegate {
         guard writeBatches.first?.characteristic === characteristic else { return }
         if let error {
             let nsError = error as NSError
-            if nsError.domain == CBATTErrorDomain && nsError.code == CBATTError.Code.writeNotPermitted.rawValue {
+            if state == .ready {
+                traceConnectionEvent(phase: "write_failed_reconnecting", title: "VoBLE active link write rejected",
+                    fields: errorFields(error), isFailure: true)
+                writeBatches.removeAll()
+                recoverFromStaleReadyConnection(reason: "Bluetooth session expired. Reconnecting…")
+            } else if nsError.domain == CBATTErrorDomain && nsError.code == CBATTError.Code.writeNotPermitted.rawValue {
                 recoverFromWritePermissionError(characteristic: characteristic)
             } else {
                 traceConnectionEvent(phase: "write_failed", title: "VoBLE GATT write failed",

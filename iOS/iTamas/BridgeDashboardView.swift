@@ -117,7 +117,7 @@ struct BridgeDashboardView: View {
                 modernPhoneTile(image: "BridgeAndroid", title: androidDeviceName,
                                 tint: online ? .green : (connecting ? .orange : .secondary), isLeft: true)
                 bridgeAnimation
-                modernPhoneTile(image: "BridgeiPhone", title: iPhoneDisplayName,
+                modernPhoneTile(image: "BridgeiPhone", title: "iPhone",
                                 tint: online ? .blue : (connecting ? .indigo : .secondary), isLeft: false)
             }
         }

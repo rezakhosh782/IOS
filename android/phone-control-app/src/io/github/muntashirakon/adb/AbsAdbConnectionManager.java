@@ -373,13 +373,27 @@ public abstract class AbsAdbConnectionManager implements Closeable {
             if (isConnected()) {
                 return false;
             }
+            if (mAdbConnection != null) {
+                try { mAdbConnection.close(); } catch (Throwable ignored) { }
+                mAdbConnection = null;
+            }
             mHostAddress = host;
-            mAdbConnection = new AdbConnection.Builder(host, port)
+            AdbConnection next = new AdbConnection.Builder(host, port)
                     .setApi(mApi)
                     .setKeyPair(getAdbKeyPair())
                     .setDeviceName(Objects.requireNonNull(getDeviceName()))
                     .build();
-            return mAdbConnection.connect(mTimeout, mTimeoutUnit, mThrowOnUnauthorised);
+            mAdbConnection = next;
+            boolean ok = false;
+            try {
+                ok = next.connect(mTimeout, mTimeoutUnit, mThrowOnUnauthorised);
+                return ok;
+            } finally {
+                if (!ok) {
+                    try { next.close(); } catch (Throwable ignored) { }
+                    if (mAdbConnection == next) mAdbConnection = null;
+                }
+            }
         }
     }
 
@@ -438,9 +452,12 @@ public abstract class AbsAdbConnectionManager implements Closeable {
      */
     public void disconnect() throws IOException {
         synchronized (mLock) {
-            if (mAdbConnection != null) {
-                mAdbConnection.close();
-                mAdbConnection = null;
+            AdbConnection existing = mAdbConnection;
+            mAdbConnection = null;
+            if (existing != null) {
+                try {
+                    existing.close();
+                } catch (Throwable ignored) { }
             }
         }
     }

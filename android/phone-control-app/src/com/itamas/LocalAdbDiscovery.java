@@ -85,6 +85,10 @@ final class LocalAdbDiscovery {
     }
 
     static Endpoint find(Context context, boolean pairing, long timeoutMillis) throws Exception {
+        return find(context, pairing, timeoutMillis, java.util.Collections.emptySet());
+    }
+
+    static Endpoint find(Context context, boolean pairing, long timeoutMillis, java.util.Set<String> excludeEndpoints) throws Exception {
         if (Looper.myLooper() == Looper.getMainLooper()) throw new IllegalStateException("Discovery requires worker");
         NsdManager nsd = context.getSystemService(NsdManager.class);
         if (nsd == null) throw new java.io.IOException("NSD unavailable");
@@ -109,46 +113,53 @@ final class LocalAdbDiscovery {
                 if (selected == null) return;
                 String host = normalizeHostAddress(selected);
                 if (host != null && !host.isEmpty()) {
+                    String key = host + ":" + port;
+                    if (excludeEndpoints != null && excludeEndpoints.contains(key)) return;
                     if (result.compareAndSet(null, new Endpoint(host, port))) {
                         found.countDown();
                     }
                 }
             }
 
-            void next() {
-                if (closed || queue.isEmpty()) return;
-                if (Build.VERSION.SDK_INT >= 34) {
-                    while (!queue.isEmpty() && !closed) {
-                        NsdServiceInfo item = queue.remove();
-                        try {
-                            NsdManager.ServiceInfoCallback cb = new NsdManager.ServiceInfoCallback() {
-                                @Override public void onServiceInfoCallbackRegistrationFailed(int errorCode) {
-                                    names.remove(item.getServiceName());
-                                }
-                                @Override public void onServiceUpdated(NsdServiceInfo info) {
-                                    acceptResolved(info);
-                                }
-                                @Override public void onServiceLost() {
-                                    names.remove(item.getServiceName());
-                                }
-                                @Override public void onServiceInfoCallbackUnregistered() { }
-                            };
-                            activeInfoCallbacks.add(cb);
-                            nsd.registerServiceInfoCallback(item, mainExecutor, cb);
-                        } catch (RuntimeException ignored) {
+            void registerInfoCallbackApi34(NsdServiceInfo item) {
+                if (Build.VERSION.SDK_INT < 34 || closed) return;
+                try {
+                    NsdManager.ServiceInfoCallback cb = new NsdManager.ServiceInfoCallback() {
+                        @Override public void onServiceInfoCallbackRegistrationFailed(int errorCode) {
                             names.remove(item.getServiceName());
                         }
-                    }
-                    return;
+                        @Override public void onServiceUpdated(NsdServiceInfo info) {
+                            acceptResolved(info);
+                        }
+                        @Override public void onServiceLost() {
+                            names.remove(item.getServiceName());
+                        }
+                        @Override public void onServiceInfoCallbackUnregistered() { }
+                    };
+                    activeInfoCallbacks.add(cb);
+                    nsd.registerServiceInfoCallback(item, mainExecutor, cb);
+                } catch (RuntimeException ignored) {
+                    names.remove(item.getServiceName());
                 }
-                if (resolving) return;
+            }
+
+            void next() {
+                if (closed || resolving || queue.isEmpty()) return;
                 NsdServiceInfo item = queue.remove();
                 resolving = true;
                 try {
                     @SuppressWarnings("deprecation")
                     NsdManager.ResolveListener listener = new NsdManager.ResolveListener() {
                         @Override public void onResolveFailed(NsdServiceInfo info, int error) {
-                            main.post(() -> { resolving = false; names.remove(item.getServiceName()); next(); });
+                            main.post(() -> {
+                                resolving = false;
+                                if (Build.VERSION.SDK_INT >= 34 && !closed) {
+                                    registerInfoCallbackApi34(item);
+                                } else {
+                                    names.remove(item.getServiceName());
+                                }
+                                next();
+                            });
                         }
                         @Override public void onServiceResolved(NsdServiceInfo info) {
                             main.post(() -> {
@@ -161,6 +172,9 @@ final class LocalAdbDiscovery {
                     nsd.resolveService(item, listener);
                 } catch (RuntimeException error) {
                     resolving = false;
+                    if (Build.VERSION.SDK_INT >= 34 && !closed) {
+                        registerInfoCallbackApi34(item);
+                    }
                     next();
                 }
             }

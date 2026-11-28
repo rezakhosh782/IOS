@@ -3128,10 +3128,7 @@ final class AppModel: ObservableObject {
         }
         let latestUnreadSMS = latestUnreadIslandSMS
         let latestSMSName = latestUnreadSMS.map { contacts.displayName(for: $0.sender) }
-        let latestSMSSnippet = latestUnreadSMS.map { message in
-            let text = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
-            return String(text.prefix(54))
-        }
+        let latestSMSSnippet: String? = nil
         let missedNames = callHistory
             .filter { $0.missed && unseenMissedCallIDs.contains($0.id) }
             .sorted { $0.startedAt > $1.startedAt }

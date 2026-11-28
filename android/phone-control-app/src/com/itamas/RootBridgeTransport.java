@@ -72,7 +72,8 @@ final class RootBridgeTransport implements PrivilegedBridgeCoordinator.Transport
         // own session. Losing the wireless ADB socket must not hang up the PCM
         // helper. The helper still watches our PID and accepts authenticated
         // localhost requests; close() explicitly asks it to shut down.
-        String command = "shell:exec 3<&0; CLASSPATH='" + shellEscape(context.getApplicationInfo().sourceDir)
+        String command = "shell:exec 3<&0; ITAMAS_DIRECT_OWNER='" + shellEscape(context.getPackageName())
+                + "' CLASSPATH='" + shellEscape(context.getApplicationInfo().sourceDir)
                 + "' /system/bin/toybox setsid /system/bin/app_process /system/bin com.itamas.DirectBridgeMain '"
                 + shellEscape(context.getPackageName()) + "' " + port + " 0"
                 + " <&3 3<&- >'" + remoteLog + "' 2>&1 & exec 3<&-; wait";

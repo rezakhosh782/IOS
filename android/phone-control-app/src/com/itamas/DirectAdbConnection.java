@@ -59,27 +59,28 @@ final class DirectAdbConnection extends AbsAdbConnectionManager {
     @Override protected Certificate getCertificate() { return certificate; }
     @Override protected String getDeviceName() { return "iTamas"; }
 
-    /** Keep adbd alive when Android turns off wireless debugging with Wi-Fi. */
-    boolean enableUsbDebuggingIfNeeded() throws Exception {
-        String state;
-        try (io.github.muntashirakon.adb.AdbStream query = openStream("shell:settings get global adb_enabled");
-             BufferedReader input = new BufferedReader(new InputStreamReader(query.openInputStream()))) {
-            state = input.readLine();
-        }
-        if ("1".equals(state == null ? "" : state.trim())) return false;
-        if (!"0".equals(state == null ? "" : state.trim()))
-            throw new IOException("usb_debugging_state_unavailable");
-        // This setting can restart adbd and close this very ADB socket. The
-        // caller must rediscover and reconnect before launching the bridge.
-        try (io.github.muntashirakon.adb.AdbStream command = openStream(
-                "shell:settings put global adb_enabled 1")) {
-            try (InputStream response = command.openInputStream()) {
-                while (response.read() != -1) { /* wait for shell command */ }
+    /** Keep adbd alive when Android turns off wireless debugging with Wi-Fi (never fatal). */
+    boolean enableUsbDebuggingIfNeeded() {
+        try {
+            String state;
+            try (io.github.muntashirakon.adb.AdbStream query = openStream("shell:settings get global adb_enabled");
+                 BufferedReader input = new BufferedReader(new InputStreamReader(query.openInputStream()))) {
+                state = input.readLine();
             }
-        } catch (IOException disconnectedByRestart) {
-            // The next connection checks the setting again before proceeding.
+            if (!"0".equals(state == null ? "" : state.trim())) return false;
+            try (io.github.muntashirakon.adb.AdbStream command = openStream(
+                    "shell:settings put global adb_enabled 1")) {
+                try (InputStream response = command.openInputStream()) {
+                    while (response.read() != -1) { /* wait for shell command */ }
+                }
+            } catch (IOException disconnectedByRestart) {
+                return true;
+            }
+            // Check whether the current ADB socket survived enabling USB debugging.
+            return !isConnected();
+        } catch (Exception ignored) {
+            return false;
         }
-        return true;
     }
 
     /** Optional user-enabled mode: open ADB TCP/IP port 5555 until next reboot for Wi-Fi-less restarts. */
