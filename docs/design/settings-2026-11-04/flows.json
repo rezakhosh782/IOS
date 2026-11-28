@@ -1,0 +1,491 @@
+{
+  "pages": [
+    {
+      "id": "home",
+      "title": "Settings",
+      "parent": null,
+      "category": "General",
+      "goal": "See the current state at a glance to find the function from the six category entrances.",
+      "rule": "Pure local slider is fixed to the first card. Connection status is separate from selected mode. Long explanation only appears in details."
+    },
+    {
+      "id": "local",
+      "title": "Local Only Mode",
+      "parent": "home",
+      "category": "General",
+      "goal": "Explain schema boundaries, avoid equating pure local with banning all networks.",
+      "rule": "Sliding to the end→Immediate display in processing→Successful status; Failed to keep the original settings. No switching in calls. Native block when offline, Android is synced."
+    },
+    {
+      "id": "connections",
+      "title": "Connect with Device",
+      "parent": "home",
+      "category": "Connect",
+      "goal": "Manage devices and connection entrances.",
+      "rule": "Replacement mode does not equal connection success; present actual link at current device card."
+    },
+    {
+      "id": "mode",
+      "title": "Call connection method",
+      "parent": "connections",
+      "category": "Connect",
+      "goal": "Choose your own link.",
+      "rule": "Can not be changed during calls; the cloud is not optional when pure local, only try local."
+    },
+    {
+      "id": "device",
+      "title": "Redmi 9",
+      "parent": "connections",
+      "category": "Connect",
+      "goal": "Summary equipment status, faults can be dealt with.",
+      "rule": "Number missing display“Carrier not provided”, No numbers. Forget the device to confirm, keep the phone system SMS."
+    },
+    {
+      "id": "deviceInfo",
+      "title": "Address and Matchmaking Information",
+      "parent": "device",
+      "category": "Connect",
+      "goal": "Show address and identity only when barricades are required.",
+      "rule": "The mask identity, certificate, and port are only on this page; no pairing keys are shown."
+    },
+    {
+      "id": "add",
+      "title": "Add a device",
+      "parent": "connections",
+      "category": "Pair",
+      "goal": "Select the connection condition first and enter the corresponding pairing form.",
+      "rule": "Shared one-time pairing boot; no first configuration required Relay. Domain name first pairing must TLS."
+    },
+    {
+      "id": "discover",
+      "title": "Discover Android Phone",
+      "parent": "add",
+      "category": "Pair",
+      "goal": "Select nearby equipment and complete a one-time certification.",
+      "rule": "Permission Denial→System Permissions Guide; No Devices→Resweep or manual address. matchmaking success with gateway available must be demonstrated separately."
+    },
+    {
+      "id": "pairCode",
+      "title": "One-off pairing",
+      "parent": "discover",
+      "category": "Pair",
+      "goal": "Enter only the six digits of your android current pairing window.",
+      "rule": "Errors can be corrected in situ, and continue to verify control and audio status after success."
+    },
+    {
+      "id": "manual",
+      "title": "Pair by Address",
+      "parent": "add",
+      "category": "Pair",
+      "goal": "Support Wi-FiHot and Hot Tailscale / Other Other VPN.",
+      "rule": "Fill in the Android address and this pairing port; not iPhone The addressADB port. network error reserved input."
+    },
+    {
+      "id": "domainPair",
+      "title": "Public Domain Matching",
+      "parent": "add",
+      "category": "Pair",
+      "goal": "Completed secure pairing on the public net for the first time.",
+      "rule": "Explicit experimental markup; three ports each have duties; certificate check cannot be skipped. Success does not mean audio accepted."
+    },
+    {
+      "id": "paired",
+      "title": "Matchmaking results",
+      "parent": "add",
+      "category": "Pair",
+      "goal": "Give two independent conclusions about certification results and service availability.",
+      "rule": "The pairing was successful but PCM / Does not show when gateway is not ready“Callable”; No fallback to write Relay."
+    },
+    {
+      "id": "bluetooth",
+      "title": "Bluetooth Connection",
+      "parent": "connections",
+      "category": "Pair",
+      "goal": "Displays three stages of discovery, connection, certification.",
+      "rule": "Bluetooth pairing adopts two-party security code confirmation; failure supports retry and clear credentials confirmation."
+    },
+    {
+      "id": "sas",
+      "title": "Check the security code",
+      "parent": "bluetooth",
+      "category": "Pair",
+      "goal": "Let the user confirm the same device at both ends.",
+      "rule": "Digital inconsistencies must be cancelled; dial and audio are not open until certification is completed."
+    },
+    {
+      "id": "network",
+      "title": "Local Area Network and VPN",
+      "parent": "connections",
+      "category": "Network",
+      "goal": "Show only the current connection and the two necessary entrances.",
+      "rule": "Regular users don't need to edit CIDR; Tailscale It is supported by default."
+    },
+    {
+      "id": "prefixes",
+      "title": "Custom Private Network Segment",
+      "parent": "network",
+      "category": "Network",
+      "goal": "Only a few special network users enter.",
+      "rule": "Check CIDR; Deny invalid or disallowed public range; failure stays on current page and retains input."
+    },
+    {
+      "id": "relay",
+      "title": "Cloud Relay",
+      "parent": "connections",
+      "category": "Network",
+      "goal": "The connection method is presented separately from the notification permissions.",
+      "rule": "Any call mode can be manually self-checked when pure local shutdown; saving a new address is not a registration success."
+    },
+    {
+      "id": "tls",
+      "title": "Public Domain Direct",
+      "parent": "connections",
+      "category": "Network",
+      "goal": "Add existing pairings TLS The entrance.",
+      "rule": "No device pairing first; no modification is prohibited in calls; control authentication is saved after successful, audio still needs to be measured."
+    },
+    {
+      "id": "tlsGuide",
+      "title": "Domain Name Direct Tutorial",
+      "parent": "tls",
+      "category": "Network",
+      "goal": "Four-step presentation of premise, configuration, validation and FAQ.",
+      "rule": "Tutorial multiplexed with actual form; native page foldable unfolds, does not require users to remember protocol details."
+    },
+    {
+      "id": "calls",
+      "title": "Call and Text",
+      "parent": "home",
+      "category": "Notice of Notice",
+      "goal": "Only put and receive, SMS experience related settings.",
+      "rule": "Cloud notifications are independent of call mode; disable but not forget original preference when pure local."
+    },
+    {
+      "id": "background",
+      "title": "Running in the background",
+      "parent": "calls",
+      "category": "Notice of Notice",
+      "goal": "Explain the preservation power consumption vs. system limitations.",
+      "rule": "Retain existing settings, first turn on to emphasize power consumption; turn off won't turn off PushKitDo not commit to forced withdrawal after call."
+    },
+    {
+      "id": "forwarding",
+      "title": "Notification of forwarding",
+      "parent": "calls",
+      "category": "Notice of Notice",
+      "goal": "Shows the target list and whether it has been sent to Android.",
+      "rule": "Retention of existing“Next time pair sync”Behavior; cannot show as instant distal effective. independent forwarding may access third party services."
+    },
+    {
+      "id": "forwardEditor",
+      "title": "Forward target",
+      "parent": "forwarding",
+      "category": "Notice of Notice",
+      "goal": "Present the necessary fields progressively by channel.",
+      "rule": "Sensitive information is not prefilled; save will not send test SMS. body and number send range clear."
+    },
+    {
+      "id": "templates",
+      "title": "Message Template",
+      "parent": "forwardEditor",
+      "category": "Notice of Notice",
+      "goal": "Advanced customization put in stand-alone details.",
+      "rule": "Templates are retained as drafts and eventually saved with forwarding targets; return without dropping drafts."
+    },
+    {
+      "id": "widgets",
+      "title": "Spirit Island with widgets",
+      "parent": "home",
+      "category": "Showcase",
+      "goal": "To preview help understand the display effect.",
+      "rule": "Real-time activity expiration is not offline; back to foreground resume, does not affect incoming link. widget updates are subject to system scheduling."
+    },
+    {
+      "id": "order",
+      "title": "Device display order",
+      "parent": "widgets",
+      "category": "Showcase",
+      "goal": "Top and sort directly see the results.",
+      "rule": "Only the display order is affected, no actual calling device is switched off."
+    },
+    {
+      "id": "widgetGuide",
+      "title": "Desktop widget",
+      "parent": "widgets",
+      "category": "Showcase",
+      "goal": "Preview the dimensions with the addition method.",
+      "rule": "Large size up to five bars per bar, adaptable by space; unread corners are consistent with body. Button toggle does not open main App."
+    },
+    {
+      "id": "islandGuide",
+      "title": "Lock Screen and Spirit Island",
+      "parent": "widgets",
+      "category": "Showcase",
+      "goal": "Instructions eight hour expiration is not related to the device online.",
+      "rule": "No new background renewal commitment; expiration display is separated from real device status."
+    },
+    {
+      "id": "preferences",
+      "title": "Appearance vs. preference",
+      "parent": "home",
+      "category": "Preferences",
+      "goal": "Low frequency preference is handled centrally.",
+      "rule": "Keep existing appearance settings, follow the system by default. Text is adjusted with system assistive functions."
+    },
+    {
+      "id": "accessibility",
+      "title": "Language and Accessibility",
+      "parent": "preferences",
+      "category": "Preferences",
+      "goal": "Make clear which by iOS Management.",
+      "rule": "System fonts, reduce dynamic effects,VoiceOver Maintain system behavior; this page provides guidance."
+    },
+    {
+      "id": "help",
+      "title": "Help and Diagnosis",
+      "parent": "home",
+      "category": "Barricades",
+      "goal": "Give the next move before giving the technical details.",
+      "rule": "Checks are performed only after user clicks; no auto upload, no dialing, no texting."
+    },
+    {
+      "id": "diagnostics",
+      "title": "Check the connection",
+      "parent": "help",
+      "category": "Barricades",
+      "goal": "Select Check Link from Question Type.",
+      "rule": "Local, Bluetooth unified check entry is proposed to add organization; follow existing state and diagnostic sources."
+    },
+    {
+      "id": "result",
+      "title": "Check the results",
+      "parent": "diagnostics",
+      "category": "Barricades",
+      "goal": "Item progress, failure location and next action same screen.",
+      "rule": "The result is check time, not disguise real-time online. Push Credentials,Relay identity, registration,Agent Heartbeat with Command Routing."
+    },
+    {
+      "id": "checkDetail",
+      "title": "Problem and Handling Method",
+      "parent": "result",
+      "category": "Barricades",
+      "goal": "Turn the error code into an executable recovery step.",
+      "rule": "Keep technical reasons in the fold details, avoid putting permissions, networks and PCM Faults are mixed up."
+    },
+    {
+      "id": "permissions",
+      "title": "System Permissions",
+      "parent": "calls",
+      "category": "Barricades",
+      "goal": "Tell the user why and where to open it.",
+      "rule": "Do not fake system authorization popup; click open system settings and re-read the real state after returning."
+    },
+    {
+      "id": "logs",
+      "title": "Detailed Log and Technical Information",
+      "parent": "help",
+      "category": "Barricades",
+      "goal": "Unified logs, Bluetooth indicators and link details.",
+      "rule": "Manually reading Android requires verified direct connection; check content before exporting share, you can't assume the original log is completely desensitized."
+    },
+    {
+      "id": "logDetail",
+      "title": "Log details",
+      "parent": "logs",
+      "category": "Barricades",
+      "goal": "View full event on demand.",
+      "rule": "Support text selection and copy; avoid default layout."
+    },
+    {
+      "id": "feedback",
+      "title": "Submit feedback",
+      "parent": "help",
+      "category": "Barricades",
+      "goal": "Description, preview range, manual upload.",
+      "rule": "Support paste; input area scrollable when keyboard pops up. pure local disallow upload; failed to keep drafts, not automatically retry."
+    },
+    {
+      "id": "feedbackPreview",
+      "title": "Upload Content Range",
+      "parent": "feedback",
+      "category": "Barricades",
+      "goal": "Know what is included before uploading.",
+      "rule": "This is not the full original log autoupload; desensitization preview and withdrawal entry are well-designed items for this round."
+    },
+    {
+      "id": "guide",
+      "title": "How to Use",
+      "parent": "help",
+      "category": "Help",
+      "goal": "Organize tutorials by task and don't pile agreement words.",
+      "rule": "All tutorials can return to the action page."
+    },
+    {
+      "id": "guideDetail",
+      "title": "Connecting Ready with Barricades",
+      "parent": "guide",
+      "category": "Help",
+      "goal": "Show only the information necessary for the current step.",
+      "rule": "More network parameters are completed on the corresponding configuration page, do not require users to repeat the input."
+    },
+    {
+      "id": "about",
+      "title": "About iTamas",
+      "parent": "home",
+      "category": "About",
+      "goal": "Version and project link set, not the front page.",
+      "rule": "Check for updates independent of Relay; Pure local still allowed GitHub Version check."
+    },
+    {
+      "id": "notes",
+      "title": "Updates",
+      "parent": "about",
+      "category": "About",
+      "goal": "Brief description of user-perceivable changes.",
+      "rule": "Do not treat designed features as official releases."
+    },
+    {
+      "id": "update",
+      "title": "Check for app updates",
+      "parent": "about",
+      "category": "About",
+      "goal": "Clear check, failed, updated and current status.",
+      "rule": "Follow the actual channel differences:TestFlight Updates go to system channels; unsigned IPA Can not be installed directly."
+    }
+  ],
+  "journeys": {
+    "daily": {
+      "title": "Daily use · Find Common Settings",
+      "pages": [
+        "home",
+        "calls",
+        "widgets",
+        "preferences"
+      ],
+      "rule": "Home page only leaves summary and entrance, long instructions expand on demand."
+    },
+    "pair": {
+      "title": "First use · Auto-Discover Pairings",
+      "pages": [
+        "home",
+        "connections",
+        "add",
+        "discover",
+        "pairCode",
+        "paired",
+        "device"
+      ],
+      "rule": "Open the Android Matching Window → Enter a six digit code → Identity → Verify gateway and audio separately."
+    },
+    "vpn": {
+      "title": "Off the net / VPN · Manual pairing",
+      "pages": [
+        "home",
+        "connections",
+        "add",
+        "manual",
+        "paired",
+        "network"
+      ],
+      "rule": "With Android IP and paired ports; the same tunnel does not mean that all ports are reachable; does not require Relay."
+    },
+    "bt": {
+      "title": "Bluetooth · Security Code Confirmation",
+      "pages": [
+        "connections",
+        "bluetooth",
+        "sas",
+        "paired"
+      ],
+      "rule": "Device discovery and security code confirmation are two steps, number inconsistency is cancelled."
+    },
+    "local": {
+      "title": "Purely local · On and off limits",
+      "pages": [
+        "home",
+        "local",
+        "mode",
+        "relay",
+        "feedback"
+      ],
+      "rule": "Turn on and block iTamas Relay; Check, upload to give restricted instructions; resume as per original preference after closing."
+    },
+    "cloud": {
+      "title": "Cloud Barrier · Self-testing to recovery",
+      "pages": [
+        "home",
+        "help",
+        "result",
+        "checkDetail",
+        "relay",
+        "result"
+      ],
+      "rule": "Diagnosis is not call mode. pure local when off VoWLAN / Bluetooth / Both channels can run cloud self-test."
+    },
+    "tls": {
+      "title": "Experimental · Domain name pairing for first time",
+      "pages": [
+        "connections",
+        "add",
+        "domainPair",
+        "tlsGuide",
+        "paired",
+        "tls"
+      ],
+      "rule": "Effective TLS Certificates, three entrances, identity authentication; temporary pairing entrances run out of closed, audio other acceptance."
+    },
+    "notification": {
+      "title": "Notification of forwarding · Configuration and Sync",
+      "pages": [
+        "calls",
+        "forwarding",
+        "forwardEditor",
+        "templates",
+        "forwarding"
+      ],
+      "rule": "Save Native Draft → Indicated waiting for next pairing sync. 3rd party forwarding is independent of Relay."
+    },
+    "widget": {
+      "title": "Showcase · Small Component and Spirit Island",
+      "pages": [
+        "home",
+        "widgets",
+        "order",
+        "widgetGuide",
+        "islandGuide"
+      ],
+      "rule": "Adjusting the display order does not switch the calling device; expiration does not equate to offline."
+    },
+    "feedback": {
+      "title": "Fault feedback · Manual and recoverable",
+      "pages": [
+        "help",
+        "diagnostics",
+        "result",
+        "logs",
+        "feedback",
+        "feedbackPreview"
+      ],
+      "rule": "Diagnose first, read logs on demand, check upload range, upload manually; fail to retain drafts."
+    },
+    "remove": {
+      "title": "Device Management · Safe Removal",
+      "pages": [
+        "connections",
+        "device",
+        "deviceInfo",
+        "device"
+      ],
+      "rule": "Choose to forget → Indicate Clearance Range → Delete or cancel. No need to clear system SMS."
+    },
+    "update": {
+      "title": "Update · Know and Check Version",
+      "pages": [
+        "about",
+        "notes",
+        "update"
+      ],
+      "rule": "Real channels determine how to update; version checks are not restricted by pure local switches."
+    }
+  }
+}
