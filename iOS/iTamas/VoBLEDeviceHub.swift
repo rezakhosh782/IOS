@@ -104,7 +104,7 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
             // connected, restoring, authenticating, or ready — prevents tearing down restored links.
             if let existing = self.sessions[id] {
                 switch existing.central.state {
-                case .ready, .connecting, .connected, .authenticating, .pairing:
+                case .ready, .connecting, .connected, .authenticating:
                     return
                 default:
                     break

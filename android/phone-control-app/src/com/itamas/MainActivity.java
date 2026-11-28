@@ -1283,7 +1283,7 @@ public final class MainActivity extends Activity {
             dpDiv.setMarginStart(dp(46));
             wrapper.addView(div, dpDiv);
         }
-        return new HealthTile(wrapper, valueView);
+        return new HealthTile(wrapper, img, valueView);
     }
 
     private void insertDialDigit(String value) {
