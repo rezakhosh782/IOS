@@ -2268,7 +2268,7 @@ final class AppModel: ObservableObject {
                 radio: nil,
                 agent: self.liveActivityAgentSnapshot,
                 appIsActive: self.appIsActive,
-                force: true)
+                force: false)
         }
     }
 

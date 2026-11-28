@@ -34,11 +34,12 @@ final class SetupWizardOverlay extends FrameLayout {
         boolean isStepDone(int stepIndex);
         void performStepAction(int stepIndex);
         void onLanguageToggled();
+        void onLanguageSelected(String lang);
         void onWizardFinished();
     }
 
-    private static final int INTRO_COUNT = 3;
-    private static final int STEP_COUNT = 4;
+    private static final int INTRO_COUNT = 4;
+    private static final int STEP_COUNT = 5;
 
     private final Host host;
     private final boolean dark;
@@ -61,7 +62,7 @@ final class SetupWizardOverlay extends FrameLayout {
     private TextView secondaryBtn;
     private TextView backBtn;
     private TextView langBtn;
-    private TextView progressLabel;
+    private StepProgressRingView progressRing;
 
     SetupWizardOverlay(Context context, Host host, boolean startInSteps) {
         super(context);
@@ -118,11 +119,8 @@ final class SetupWizardOverlay extends FrameLayout {
         View spacer1 = new View(getContext());
         topBar.addView(spacer1, new LinearLayout.LayoutParams(0, 1, 1));
 
-        progressLabel = new TextView(getContext());
-        progressLabel.setTextSize(13);
-        progressLabel.setTextColor(textMuted);
-        progressLabel.setTypeface(host.boldFont());
-        topBar.addView(progressLabel);
+        progressRing = new StepProgressRingView(getContext(), accent, success, textPrimary, dark, host.boldFont());
+        topBar.addView(progressRing, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
         View spacer2 = new View(getContext());
         topBar.addView(spacer2, new LinearLayout.LayoutParams(0, 1, 1));
@@ -246,7 +244,7 @@ final class SetupWizardOverlay extends FrameLayout {
         box.setGravity(Gravity.CENTER_HORIZONTAL);
         box.setPadding(dp(4), dp(10), dp(4), dp(12));
 
-        int artKind = mode == 0 ? index : (mode == 1 ? (index == 0 ? 4 : (index == 1 ? 6 : (index == 2 ? 5 : 7))) : 8);
+        int artKind = mode == 0 ? (index == 0 ? 9 : index - 1) : (mode == 1 ? (index == 0 ? 10 : (index == 1 ? 4 : (index == 2 ? 6 : (index == 3 ? 5 : 7)))) : 8);
         WizardHeroArtView art = new WizardHeroArtView(getContext(), artKind, accent, accentAlt, success, dark);
         LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(dp(220), dp(176));
         artLp.topMargin = dp(4);
@@ -259,49 +257,57 @@ final class SetupWizardOverlay extends FrameLayout {
 
         if (mode == 0) {
             String[] titlesFa = {
+                    "زبان برنامه را انتخاب کنید",
                     "سیم‌کارت اندروید روی آیفون",
                     "ارتباط مستقیم و کاملاً امن",
                     "یک‌بار راه‌اندازی، همیشه آماده"
             };
             String[] titlesEn = {
+                    "Choose Your Language",
                     "Your Android SIM on iPhone",
                     "Direct & Private Connection",
                     "Set Up Once, Ready Anytime"
             };
             String[] bodiesFa = {
+                    "زبان دلخواه خود را برای ادامهٔ راه‌اندازی و استفاده از آی‌تماس انتخاب کنید.",
                     "تماس‌ها و پیامک‌های سیم‌کارت این گوشی بدون نیاز به اینترنت و از طریق بلوتوث روی آیفون شما می‌آیند.",
                     "هیچ تماس، پیامک یا مخاطبی به سرور ارسال نمی‌شود. همه‌چیز رمزنگاری‌شده و مستقیم بین دو گوشی شماست.",
-                    "در ۴ مرحله کوتاه و خودکار، مجوزها، پل صوتی، برنامه پیش‌فرض تماس و پیامک را آماده می‌کنیم."
+                    "در ۵ مرحله کوتاه و خودکار، گزینه‌های توسعه‌دهنده، مجوزها، پل صوتی، برنامه پیش‌فرض تماس و پیامک را آماده می‌کنیم."
             };
             String[] bodiesEn = {
+                    "Select your preferred language to continue setting up and using iTamas.",
                     "Calls and texts from this Android SIM ring right on your iPhone over local Bluetooth, with no internet required.",
                     "No calls, texts, or contacts ever leave your devices. Everything flows directly over an encrypted local link.",
-                    "In 4 quick steps we configure permissions, call audio bridge, default phone app, and SMS access."
+                    "In 5 quick steps we configure Developer Options, permissions, call audio bridge, default phone app, and SMS access."
             };
             title = fa ? titlesFa[index] : titlesEn[index];
             body = fa ? bodiesFa[index] : bodiesEn[index];
         } else if (mode == 1) {
             stepDone = host.isStepDone(index);
             String[] titlesFa = {
-                    "۱. مجوزهای تلفن، اعلان‌ها و بلوتوث",
-                    "۲. راه‌اندازی پل صوتی تماس",
-                    "۳. برنامه پیش‌فرض تماس",
-                    "۴. مجوز پیامک (SMS)"
+                    "۱. فعال‌سازی گزینه‌های توسعه‌دهنده",
+                    "۲. مجوزهای تلفن، اعلان‌ها و بلوتوث",
+                    "۳. راه‌اندازی پل صوتی تماس",
+                    "۴. برنامه پیش‌فرض تماس",
+                    "۵. مجوز پیامک (SMS)"
             };
             String[] titlesEn = {
-                    "1. Phone, Notifications & Bluetooth",
-                    "2. Call Audio Bridge",
-                    "3. Default Phone App",
-                    "4. SMS Permissions"
+                    "1. Enable Developer Options",
+                    "2. Phone, Notifications & Bluetooth",
+                    "3. Call Audio Bridge",
+                    "4. Default Phone App",
+                    "5. SMS Permissions"
             };
             String[] bodiesFa = {
+                    "برای فعال‌سازی پل صوتی لازم است Developer Options روشن باشد. با زدن دکمه زیر وارد «درباره تلفن» شوید، سپس روی «شماره ساخت» (Build Number) ۷ بار پشت‌سرهم ضربه بزنید تا پیام توسعه‌دهنده شدن نمایش داده شود و به برنامه برگردید.",
                     "ابتدا مجوزهای تلفن، وضعیت سیم‌کارت، مخاطبین، اعلان‌ها و بلوتوث را تأیید کنید.",
                     "با زدن دکمه زیر، سرویس Wireless Debugging شروع شده و تنظیمات توسعه‌دهنده باز می‌شود. پس از وارد کردن کد ۶ رقمی در اعلان و اتصال، به‌صورت خودکار به همین مرحله برمی‌گردید.",
                     "آی‌تماس را به‌عنوان برنامه پیش‌فرض تلفن انتخاب کنید تا پاسخ‌گویی و مدیریت تماس‌ها بدون اختلال انجام شود.",
                     "در آخرین مرحله، مجوز ارسال و دریافت پیامک (SMS) را تأیید کنید تا پیامک‌های این سیم‌کارت روی آیفون شما همگام‌سازی شوند."
             };
             String[] bodiesEn = {
-                    "First allow Phone, SIM status, Contacts, Notifications, and Nearby Bluetooth permissions.",
+                    "Developer Options is required for the Call Audio Bridge. Tap below to open About Phone, then tap Build Number 7 times in a row until Developer Options is enabled, and return here.",
+                    "Allow Phone, SIM status, Contacts, Notifications, and Nearby Bluetooth permissions.",
                     "Tapping below starts Wireless Debugging pairing and opens Developer Options. Once connected, you return right here automatically.",
                     "Set iTamas as the default phone app for seamless incoming and outgoing call control.",
                     "Finally, allow SMS permissions so texts on this SIM sync seamlessly with your iPhone."
@@ -323,7 +329,7 @@ final class SetupWizardOverlay extends FrameLayout {
         titleView.setGravity(Gravity.CENTER);
         box.addView(titleView);
 
-        if ((mode == 0 && index == 0) || (mode == 1 && index == 1)) {
+        if ((mode == 0 && index == 1) || (mode == 1 && index == 2)) {
             TextView wifiNotice = new TextView(getContext());
             wifiNotice.setText(mode == 0
                     ? (fa
@@ -369,6 +375,23 @@ final class SetupWizardOverlay extends FrameLayout {
         }
         box.addView(bodyView, bodyLp);
 
+        if (mode == 0 && index == 0) {
+            LinearLayout langRow = new LinearLayout(getContext());
+            langRow.setOrientation(LinearLayout.HORIZONTAL);
+            langRow.setGravity(Gravity.CENTER);
+            langRow.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+            LinearLayout.LayoutParams lrLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lrLp.topMargin = dp(20);
+            langRow.addView(languageOptionCard("فارسی", "Persian", fa, () -> host.onLanguageSelected("fa")),
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            View gap = new View(getContext());
+            langRow.addView(gap, new LinearLayout.LayoutParams(dp(12), 1));
+            langRow.addView(languageOptionCard("English", "انگلیسی", !fa, () -> host.onLanguageSelected("en")),
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            box.addView(langRow, lrLp);
+        }
+
         if (mode == 1) {
             TextView badge = new TextView(getContext());
             badge.setText(stepDone
@@ -413,9 +436,49 @@ final class SetupWizardOverlay extends FrameLayout {
         }
     }
 
+    private LinearLayout languageOptionCard(String title, String subtitle, boolean selected, Runnable onClick) {
+        LinearLayout card = new LinearLayout(getContext());
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setPadding(dp(14), dp(16), dp(14), dp(16));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(selected ? Color.argb(dark ? 55 : 28, 13, 148, 136) : surface);
+        bg.setCornerRadius(dp(18));
+        bg.setStroke(dp(selected ? 2 : 1), selected ? accent : (dark ? Color.argb(45, 255, 255, 255) : Color.argb(30, 15, 23, 42)));
+        card.setBackground(bg);
+        TextView t = new TextView(getContext());
+        t.setText(title);
+        t.setTextSize(17);
+        t.setTextColor(selected ? accent : textPrimary);
+        t.setTypeface(host.boldFont());
+        card.addView(t);
+        TextView s = new TextView(getContext());
+        s.setText(subtitle);
+        s.setTextSize(12);
+        s.setTextColor(textMuted);
+        s.setTypeface(host.regularFont());
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(4);
+        card.addView(s, slp);
+        card.setOnClickListener(v -> onClick.run());
+        return card;
+    }
+
+    private static String toDigits(int n, boolean fa) {
+        String s = String.valueOf(n);
+        if (!fa) return s;
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            sb.append(c >= '0' && c <= '9' ? (char) ('۰' + (c - '0')) : c);
+        }
+        return sb.toString();
+    }
+
     private void updateButtons(boolean fa) {
         if (mode == 0) {
-            progressLabel.setText((index + 1) + " / " + INTRO_COUNT);
+            progressRing.setProgress(index + 1, INTRO_COUNT, toDigits(index + 1, fa) + "/" + toDigits(INTRO_COUNT, fa), false);
             primaryBtn.setText(index < INTRO_COUNT - 1
                     ? (fa ? "ادامه" : "Continue")
                     : (fa ? "شروع راه‌اندازی" : "Start Setup"));
@@ -434,7 +497,7 @@ final class SetupWizardOverlay extends FrameLayout {
             secondaryBtn.setOnClickListener(v -> finishWithFade());
         } else if (mode == 1) {
             boolean done = host.isStepDone(index);
-            progressLabel.setText((fa ? "مرحله " : "Step ") + (index + 1) + " / " + STEP_COUNT);
+            progressRing.setProgress(index + 1, STEP_COUNT, toDigits(index + 1, fa) + "/" + toDigits(STEP_COUNT, fa), done);
             if (done) {
                 primaryBtn.setText(index < STEP_COUNT - 1
                         ? (fa ? "مرحله بعدی" : "Next Step")
@@ -442,9 +505,10 @@ final class SetupWizardOverlay extends FrameLayout {
                 primaryBtn.setOnClickListener(v -> advanceStep());
             } else {
                 String actionLabel;
-                if (index == 0) actionLabel = fa ? "اعطای مجوزها و اعلان‌ها" : "Grant Permissions & Notifications";
-                else if (index == 1) actionLabel = fa ? "راه‌اندازی پل صوتی" : "Set Up Call Audio Bridge";
-                else if (index == 2) actionLabel = fa ? "انتخاب به‌عنوان برنامه پیش‌فرض تماس" : "Set as Default Phone App";
+                if (index == 0) actionLabel = fa ? "رفتن به درباره تلفن (فعال‌سازی)" : "Open About Phone";
+                else if (index == 1) actionLabel = fa ? "اعطای مجوزها و اعلان‌ها" : "Grant Permissions & Notifications";
+                else if (index == 2) actionLabel = fa ? "راه‌اندازی پل صوتی" : "Set Up Call Audio Bridge";
+                else if (index == 3) actionLabel = fa ? "انتخاب به‌عنوان برنامه پیش‌فرض تماس" : "Set as Default Phone App";
                 else actionLabel = fa ? "اعطای مجوز پیامک (SMS)" : "Grant SMS Permissions";
                 primaryBtn.setText(actionLabel);
                 primaryBtn.setOnClickListener(v -> host.performStepAction(index));
@@ -458,7 +522,7 @@ final class SetupWizardOverlay extends FrameLayout {
                 else advanceStep();
             });
         } else {
-            progressLabel.setText(fa ? "تکمیل شد" : "Complete");
+            progressRing.setProgress(STEP_COUNT, STEP_COUNT, "✓", true);
             primaryBtn.setText(fa ? "ورود به آی‌تماس" : "Open iTamas");
             primaryBtn.setOnClickListener(v -> finishWithFade());
             secondaryBtn.setVisibility(View.GONE);
@@ -704,6 +768,49 @@ final class SetupWizardOverlay extends FrameLayout {
                     paint.setColor(Color.argb(alpha, 255, 255, 255));
                     canvas.drawCircle(cx + i * unit * 0.34f, cy - unit * 0.10f, unit * 0.10f, paint);
                 }
+            } else if (kind == 9) {
+                // Intro 0 (Language Picker): Animated rotating meridian globe + speech badges
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(unit * 0.08f);
+                paint.setColor(primaryColor);
+                canvas.drawCircle(cx, cy, unit * 0.82f, paint);
+                float tilt = (float) Math.sin(phase * Math.PI * 2.0) * unit * 0.28f;
+                canvas.drawOval(new RectF(cx - unit * 0.36f - tilt * 0.25f, cy - unit * 0.82f,
+                        cx + unit * 0.36f + tilt * 0.25f, cy + unit * 0.82f), paint);
+                canvas.drawLine(cx - unit * 0.80f, cy - unit * 0.26f, cx + unit * 0.80f, cy - unit * 0.26f, paint);
+                canvas.drawLine(cx - unit * 0.80f, cy + unit * 0.26f, cx + unit * 0.80f, cy + unit * 0.26f, paint);
+                // Floating bilingual badges
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(secondaryColor);
+                float bob = (float) Math.sin(phase * Math.PI * 2.0) * unit * 0.08f;
+                canvas.drawRoundRect(new RectF(cx + unit * 0.35f, cy - unit * 0.92f + bob,
+                        cx + unit * 1.05f, cy - unit * 0.42f + bob), unit * 0.16f, unit * 0.16f, paint);
+                paint.setColor(success);
+                canvas.drawRoundRect(new RectF(cx - unit * 1.05f, cy + unit * 0.42f - bob,
+                        cx - unit * 0.35f, cy + unit * 0.92f - bob), unit * 0.16f, unit * 0.16f, paint);
+            } else if (kind == 10) {
+                // Step 0 (Developer Options): Animated phone tapping Build Number 7 times with pulse ripple
+                float pw = unit * 0.92f;
+                float ph = unit * 1.48f;
+                drawPhone(canvas, cx, cy, pw, ph, primaryColor, false);
+                // List rows inside phone screen
+                paint.setStyle(Paint.Style.FILL);
+                for (int row = 0; row < 3; row++) {
+                    float ry = cy - ph * 0.26f + row * ph * 0.20f;
+                    boolean isBuildRow = (row == 2);
+                    paint.setColor(isBuildRow ? secondaryColor : (dark ? Color.argb(90, 226, 232, 240) : Color.argb(65, 30, 41, 59)));
+                    canvas.drawRoundRect(new RectF(cx - pw * 0.34f, ry, cx + pw * 0.34f, ry + ph * 0.11f),
+                            pw * 0.06f, pw * 0.06f, paint);
+                }
+                // Animated tap ripple on Build Number row
+                float tapY = cy + ph * 0.20f;
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(unit * 0.06f);
+                paint.setColor(Color.argb((int) ((1f - phase) * 220), Color.red(success), Color.green(success), Color.blue(success)));
+                canvas.drawCircle(cx + pw * 0.10f, tapY, unit * (0.14f + phase * 0.38f), paint);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(success);
+                canvas.drawCircle(cx + pw * 0.10f, tapY, unit * 0.12f, paint);
             } else {
                 // Done Celebration: Mint Green Checkmark
                 paint.setStyle(Paint.Style.FILL);
@@ -735,6 +842,58 @@ final class SetupWizardOverlay extends FrameLayout {
                 canvas.drawRoundRect(new RectF(cx - pw * 0.18f, screen.top + pw * 0.08f,
                         cx + pw * 0.18f, screen.top + pw * 0.18f), pw * 0.05f, pw * 0.05f, paint);
             }
+        }
+    }
+
+    private static final class StepProgressRingView extends View {
+        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int accentColor;
+        private final int successColor;
+        private float progress = 0.25f;
+        private String label = "";
+        private boolean completed;
+
+        StepProgressRingView(Context context, int accentColor, int successColor, int textColor, boolean dark, Typeface boldFont) {
+            super(context);
+            this.accentColor = accentColor;
+            this.successColor = successColor;
+            trackPaint.setStyle(Paint.Style.STROKE);
+            trackPaint.setStrokeWidth(context.getResources().getDisplayMetrics().density * 3.5f);
+            trackPaint.setColor(dark ? Color.argb(55, 255, 255, 255) : Color.argb(38, 15, 23, 42));
+            arcPaint.setStyle(Paint.Style.STROKE);
+            arcPaint.setStrokeCap(Paint.Cap.ROUND);
+            arcPaint.setStrokeWidth(context.getResources().getDisplayMetrics().density * 3.5f);
+            arcPaint.setColor(accentColor);
+            textPaint.setColor(textColor);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setTypeface(boldFont);
+            textPaint.setTextSize(context.getResources().getDisplayMetrics().scaledDensity * 11.5f);
+        }
+
+        void setProgress(int current, int total, String text, boolean completed) {
+            this.label = text;
+            this.completed = completed;
+            float target = total <= 0 ? 1f : Math.max(0.05f, Math.min(1f, (float) current / (float) total));
+            arcPaint.setColor(completed ? successColor : accentColor);
+            ValueAnimator anim = ValueAnimator.ofFloat(progress, target);
+            anim.setDuration(260);
+            anim.addUpdateListener(a -> {
+                progress = (float) a.getAnimatedValue();
+                invalidate();
+            });
+            anim.start();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float pad = trackPaint.getStrokeWidth();
+            RectF oval = new RectF(pad, pad, getWidth() - pad, getHeight() - pad);
+            canvas.drawArc(oval, 0, 360, false, trackPaint);
+            canvas.drawArc(oval, -90, 360f * progress, false, arcPaint);
+            Paint.FontMetrics fm = textPaint.getFontMetrics();
+            float ty = getHeight() / 2f - (fm.ascent + fm.descent) / 2f;
+            canvas.drawText(label, getWidth() / 2f, ty, textPaint);
         }
     }
 }

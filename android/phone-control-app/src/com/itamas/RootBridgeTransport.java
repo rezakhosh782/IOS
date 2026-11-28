@@ -73,9 +73,9 @@ final class RootBridgeTransport implements PrivilegedBridgeCoordinator.Transport
         // helper. The helper still watches our PID and accepts authenticated
         // localhost requests; close() explicitly asks it to shut down.
         String command = "shell:exec 3<&0; CLASSPATH='" + shellEscape(context.getApplicationInfo().sourceDir)
-                + "' /system/bin/toybox nohup /system/bin/toybox setsid /system/bin/app_process /system/bin com.itamas.DirectBridgeMain '"
+                + "' /system/bin/toybox setsid /system/bin/app_process /system/bin com.itamas.DirectBridgeMain '"
                 + shellEscape(context.getPackageName()) + "' " + port + " 0"
-                + " <&3 3<&- >'" + remoteLog + "' 2>&1 & exec 3<&-";
+                + " <&3 3<&- >'" + remoteLog + "' 2>&1 & exec 3<&-; wait";
         io.github.muntashirakon.adb.AdbStream stream = adb.openStream(command);
         RootBridgeTransport transport = new RootBridgeTransport(null, port, token, lease);
         transport.adbStream = stream;

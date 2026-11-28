@@ -1526,9 +1526,78 @@ struct SMSConversationListToolbar: ToolbarContent {
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
-            SMSCompactActionsMenu(menu: actionsMenu)
-                .frame(width: 42, height: 42)
-                .accessibilityLabel(L10n.t("Filter"))
+            Menu {
+                if UnknownSendersPreference.isFilterEnabled() {
+                    Section {
+                        ForEach(SMSConversationFilter.allCases) { filter in
+                            Button {
+                                state.activeFilter = filter
+                            } label: {
+                                if state.activeFilter == filter {
+                                    Label(filter.menuTitle, systemImage: "checkmark")
+                                } else {
+                                    Label(filter.menuTitle, systemImage: filter == .all ? "tray.2"
+                                          : (filter == .known ? "person.crop.circle.badge.checkmark"
+                                             : "person.crop.circle.badge.questionmark"))
+                                }
+                            }
+                        }
+                    }
+                }
+                Section {
+                    Button {
+                        state.editMode = state.editMode.isEditing ? .inactive : .active
+                        state.selectedConversations = []
+                    } label: {
+                        Label(state.editMode.isEditing ? L10n.t("Done") : L10n.t("Select Conversations"),
+                              systemImage: "checkmark.circle")
+                    }
+                    Button {
+                        Task { await model.refreshMessages() }
+                    } label: {
+                        Label(L10n.t("Refresh SMS"), systemImage: "arrow.clockwise")
+                    }
+                    Button {
+                        model.markMessagesRead(model.messages)
+                    } label: {
+                        Label(L10n.t("All read"), systemImage: "checkmark.circle")
+                    }
+                    .disabled(model.unreadMessageIDs.isEmpty)
+                }
+                Section {
+                    if state.editMode.isEditing {
+                        if state.selectedConversations.count == 1, let sender = state.selectedConversations.first {
+                            let pinned = state.pinnedSenders.contains(SMSConversationPresentation.conversationKey(sender))
+                            Button {
+                                state.togglePin(sender)
+                                state.selectedConversations = []
+                                state.editMode = .inactive
+                            } label: {
+                                Label(L10n.t(pinned ? "Unpin" : "Pin"), systemImage: "pin")
+                            }
+                        }
+                        Button(role: .destructive) {
+                            state.requestDelete(Set(model.messages.filter { state.selectedConversations.contains($0.sender) }.map(\.id)))
+                        } label: {
+                            Label(L10n.t("Delete Selected Conversations"), systemImage: "trash")
+                        }
+                        .disabled(state.selectedConversations.isEmpty)
+                    }
+                    Button(role: .destructive) {
+                        state.pendingDeletion = Set(model.messages.map(\.id))
+                        state.showingClearConfirmation = true
+                    } label: {
+                        Label(L10n.t("Clear all SMS"), systemImage: "trash")
+                    }
+                    .disabled(model.messages.isEmpty)
+                }
+            } label: {
+                Image(systemName: "line.3.horizontal.decrease")
+                    .font(.system(size: 17, weight: .regular))
+                    .frame(width: 36, height: 36)
+            }
+            .accessibilityLabel(L10n.t("Filter"))
+            .accessibilityIdentifier("sms-list-actions")
         }
     }
     private var actionsMenu: UIMenu {
@@ -1652,17 +1721,6 @@ struct MessagesView: View {
         Group {
             // Outside explicit deletion mode, row taps belong to navigation, not selection.
             List(selection: state.editMode.isEditing ? $state.selectedConversations : nil) {
-                if filterUnknownSenders && !state.editMode.isEditing {
-                    Picker("", selection: $state.activeFilter) {
-                        ForEach(SMSConversationFilter.allCases) { filter in
-                            Text(filter.title).tag(filter)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                }
                 if conversations.isEmpty {
                     EmptyStateView(title: state.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? L10n.t("No Messages") : L10n.t("No matching text message found"), systemImage: "message")
@@ -2063,15 +2121,27 @@ private struct SMSAccountPicker: View {
         if let agentID = AndroidAgentBindingPreference.selected() ?? model.currentAndroidAgent?.id {
             let slots = model.smsSIMSlots(for: agentID)
             if !slots.isEmpty {
-                CompactSIMPicker(slots: slots,
-                    selectedID: model.selectedSMSSlotID(for: agentID, recipient: recipient),
-                    select: { slot in model.selectSMSSlot(slot.id, for: agentID, recipient: recipient) }) {
+                let selectedSlotID = model.selectedSMSSlotID(for: agentID, recipient: recipient)
+                Menu {
+                    ForEach(slots) { slot in
+                        Button {
+                            model.selectSMSSlot(slot.id, for: agentID, recipient: recipient)
+                        } label: {
+                            if slot.id == selectedSlotID {
+                                Label(CompactSIMSelectionPanel.title(for: slot), systemImage: "checkmark")
+                            } else {
+                                Label(CompactSIMSelectionPanel.title(for: slot), systemImage: "simcard")
+                            }
+                        }
+                    }
+                } label: {
                     Image(systemName: "simcard")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.blue)
                         .padding(7)
                         .background(Color.blue.opacity(0.10), in: Circle())
                 }
+                .menuOrder(.fixed)
                 .disabled(slots.count < 2)
                 .accessibilityLabel(L10n.t("Sending the line,\(slots.first(where: { $0.id == model.selectedSMSSlotID(for: agentID, recipient: recipient) })?.label ?? "Android Default SMS Card")"))
                 .accessibilityIdentifier("sms.simSelector")

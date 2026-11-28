@@ -233,9 +233,24 @@ final class SMSConversationTimelineController: UIViewController, UICollectionVie
         collection.backgroundView = items.isEmpty ? emptyLabel : nil
         dates.removeAll(keepingCapacity: true)
         let now = Date()
-        for item in items where item.showsTimestamp {
-            dates[item.id] = SMSConversationPresentation.timestamp(item.message.timestamp,
-                                                                  relativeTo: now, locale: presentation.locale)
+        var lastShownSIM: String? = nil
+        for item in items {
+            let currentSIM = simName(for: item.message)
+            let simChanged = currentSIM != nil && currentSIM != lastShownSIM
+            if item.showsTimestamp || simChanged {
+                var lines: [String] = []
+                if item.showsTimestamp {
+                    lines.append(SMSConversationPresentation.timestamp(item.message.timestamp,
+                                                                       relativeTo: now, locale: presentation.locale))
+                }
+                if simChanged, let currentSIM {
+                    lines.append(currentSIM)
+                    lastShownSIM = currentSIM
+                }
+                if !lines.isEmpty {
+                    dates[item.id] = lines.joined(separator: "\n")
+                }
+            }
         }
     }
 
@@ -301,7 +316,7 @@ final class SMSConversationTimelineController: UIViewController, UICollectionVie
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "message", for: indexPath) as! SMSConversationCell
         let item = items[indexPath.item]
-        cell.configure(item, date: dates[item.id], simName: simName(for: item.message), locale: presentation.locale,
+        cell.configure(item, date: dates[item.id], simName: nil, locale: presentation.locale,
                        isSelecting: presentation.selection.isSelecting,
                        selected: presentation.selection.selectedIDs.contains(item.id))
         cell.onCopy = { [weak self] in self?.copyMessage(item.id) }
@@ -318,7 +333,7 @@ final class SMSConversationTimelineController: UIViewController, UICollectionVie
         if let cached = heights[item.id], cached.width == width, cached.selecting == presentation.selection.isSelecting {
             return CGSize(width: width, height: cached.height)
         }
-        let height = SMSConversationCell.height(for: item, date: dates[item.id], hasSIMName: simName(for: item.message) != nil, width: width,
+        let height = SMSConversationCell.height(for: item, date: dates[item.id], hasSIMName: false, width: width,
                                                selecting: presentation.selection.isSelecting)
         heights[item.id] = (width, presentation.selection.isSelecting, height)
         return CGSize(width: width, height: height)

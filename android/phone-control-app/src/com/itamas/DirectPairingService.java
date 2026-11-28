@@ -11,6 +11,7 @@ public final class DirectPairingService extends Service {
     private static final int ID = 7412;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean busy, connecting, completed;
+    private long lastRetryAt;
     private Thread discovery;
     private long deadline;
     private String currentSession;
@@ -68,7 +69,7 @@ public final class DirectPairingService extends Service {
             ShizukuBridgeManager.get(this).pairDirectCode(code.toString(), message -> {
                 busy = false;
                 if (message.equals("Paired. Connecting automatically…")) {
-                    connecting = true; update(message, false, true); handler.post(checkConnection);
+                    connecting = true; lastRetryAt = SystemClock.elapsedRealtime(); update(message, false, true); handler.post(checkConnection);
                 } else update(message, true, true);
             });
         }
@@ -86,7 +87,12 @@ public final class DirectPairingService extends Service {
             } catch (Exception ignored) { }
             return;
         }
-        if (SystemClock.elapsedRealtime() >= deadline) { finish("Paired, but the audio service did not start. Check diagnostics in iTamas."); return; }
+        long now = SystemClock.elapsedRealtime();
+        if (now >= deadline) { finish("Paired, but the audio service did not start. Check diagnostics in iTamas."); return; }
+        if (now - lastRetryAt >= 12_000L) {
+            lastRetryAt = now;
+            bridge.reconnectDirect();
+        }
         handler.postDelayed(this, 1000);
     }};
     private void finish(String message) {

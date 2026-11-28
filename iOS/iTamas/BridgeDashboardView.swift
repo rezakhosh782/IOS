@@ -213,7 +213,7 @@ struct BridgeDashboardView: View {
     }
 
     private var bridgeAnimation: some View {
-        TimelineView(.animation(paused: reduceMotion)) { timeline in
+        TimelineView(.periodic(from: .now, by: (reduceMotion || !online) ? 1.0 : 1.0 / 24.0)) { timeline in
             let progress = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2) / 2
             Canvas { context, size in
                 let mid = size.height / 2
@@ -249,6 +249,7 @@ struct BridgeDashboardView: View {
                     .background(online ? Color.teal : Color.gray, in: Circle())
             }
         }
+        .drawingGroup()
         .frame(height: 48)
         .accessibilityHidden(true)
     }

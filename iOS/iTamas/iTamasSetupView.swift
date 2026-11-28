@@ -979,12 +979,13 @@ struct iTamasSettingsView: View {
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .overlay(alignment: .bottomTrailing) {
-            Button(action: toggleDashboardConnection) {
-                Label(dashboardConnectionTitle, systemImage: model.dialPadTransportPresentation == nil ? "link" : "link.badge.minus")
-                    .font(.subheadline.bold()).foregroundStyle(dashboardCanDisconnect ? .red : .green).padding(14)
-                    .background(.regularMaterial, in: Capsule())
-                    .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
-            }.padding(16)
+            DashboardConnectionIconButton(
+                canDisconnect: dashboardCanDisconnect,
+                isConnected: model.dialPadTransportPresentation != nil,
+                accessibilityTitle: dashboardConnectionTitle,
+                action: toggleDashboardConnection
+            )
+            .padding(16)
         }
         .confirmationDialog(dashboardText("Delete imported history?", "تاریخچهٔ منتقل‌شده حذف شود؟"),
             isPresented: $showingHistoryDeletion,
@@ -3359,5 +3360,44 @@ private struct UnknownSendersSettingsView: View {
         .background(PhoneBackdrop())
         .navigationTitle(dashboardText("Unknown Senders", "فرستندگان ناشناس"))
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+
+private struct DashboardConnectionIconButton: View {
+    let canDisconnect: Bool
+    let isConnected: Bool
+    let accessibilityTitle: String
+    let action: () -> Void
+    @State private var pulse = false
+
+    private var tint: Color { canDisconnect ? .red : .green }
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .stroke(tint.opacity(pulse ? 0.0 : 0.45), lineWidth: 2.2)
+                    .frame(width: 48, height: 48)
+                    .scaleEffect(pulse ? 1.32 : 1.0)
+                Circle()
+                    .fill(.regularMaterial)
+                    .frame(width: 48, height: 48)
+                    .overlay(
+                        Circle().stroke(tint.opacity(0.35), lineWidth: 1.2)
+                    )
+                    .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+                Image(systemName: isConnected ? "link.badge.minus" : "link")
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundStyle(tint)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityTitle)
+        .onAppear {
+            withAnimation(.easeOut(duration: 1.8).repeatForever(autoreverses: false)) {
+                pulse = true
+            }
+        }
     }
 }

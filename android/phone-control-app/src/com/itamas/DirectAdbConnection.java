@@ -82,4 +82,26 @@ final class DirectAdbConnection extends AbsAdbConnectionManager {
         return true;
     }
 
+    /** Optional user-enabled mode: open ADB TCP/IP port 5555 until next reboot for Wi-Fi-less restarts. */
+    boolean enableTcpip5555IfNeeded() {
+        try {
+            String prop;
+            try (io.github.muntashirakon.adb.AdbStream query = openStream("shell:getprop service.adb.tcp.port");
+                 BufferedReader input = new BufferedReader(new InputStreamReader(query.openInputStream()))) {
+                prop = input.readLine();
+            }
+            if ("5555".equals(prop == null ? "" : prop.trim())) return false;
+            try (io.github.muntashirakon.adb.AdbStream cmd = openStream("tcpip:5555")) {
+                try (InputStream response = cmd.openInputStream()) {
+                    while (response.read() != -1) { /* wait for tcpip switch */ }
+                }
+            } catch (IOException ignoredRestart) {
+                // Switching adbd to tcpip:5555 may restart adbd and close the current socket.
+            }
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
 }

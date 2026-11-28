@@ -118,6 +118,7 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
     private VoBLEMediaSession.Identity mediaIdentity;
     private volatile SessionContext session;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private Runnable pendingBluetoothRestart;
     private final AtomicLong advertisingRetries = new AtomicLong();
     private final AtomicBoolean advertisingRetryPending = new AtomicBoolean();
     private final VoBLERecoveryRequest recoveryRequest = new VoBLERecoveryRequest();
@@ -150,9 +151,18 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                 BridgeLog.info("voble_bluetooth_on_restart_advertising");
                 advertisingRetries.set(0);
                 clearAdvertisingRetry();
-                startAdvertisingWithRetry();
+                if (pendingBluetoothRestart != null) mainHandler.removeCallbacks(pendingBluetoothRestart);
+                pendingBluetoothRestart = () -> {
+                    pendingBluetoothRestart = null;
+                    if (!destroyed) startAdvertisingWithRetry();
+                };
+                mainHandler.postDelayed(pendingBluetoothRestart, 450L);
             } else if (state == BluetoothAdapter.STATE_OFF) {
                 BridgeLog.info("voble_bluetooth_off_close_advertising");
+                if (pendingBluetoothRestart != null) {
+                    mainHandler.removeCallbacks(pendingBluetoothRestart);
+                    pendingBluetoothRestart = null;
+                }
                 clearAdvertisingRetry();
                 if (gatt != null) gatt.close();
             }

@@ -85,11 +85,21 @@ public final class ShizukuBridgeManager {
                 if (attempt != pairingGeneration.get()) return;
                 app.getSharedPreferences("direct_adb", 0).edit().putBoolean("paired", true).apply();
                 message = "Paired. Connecting automatically…";
+                // Cancel any prior stuck connect attempt and clear stale handles so auto-connect always runs fresh.
+                privilegeGeneration.incrementAndGet();
+                directStarting.set(false);
                 mainHandler.post(() -> {
                     if (attempt != pairingGeneration.get()) return;
-                    if (channel == PrivilegeChannelPreference.Channel.ADB)
-                        worker.execute(this::handoffToDirectChannel);
-                    else setPrivilegeChannel(PrivilegeChannelPreference.Channel.ADB);
+                    if (channel == PrivilegeChannelPreference.Channel.ADB) {
+                        worker.execute(() -> {
+                            detachRootChannel();
+                            disconnectShizuku();
+                            directStarting.set(false);
+                            startDirectChannel();
+                        });
+                    } else {
+                        setPrivilegeChannel(PrivilegeChannelPreference.Channel.ADB);
+                    }
                 });
                 BridgeLog.info("direct_adb_pair_succeeded");
             } catch (Exception error) {
@@ -108,11 +118,27 @@ public final class ShizukuBridgeManager {
         else setPrivilegeChannel(PrivilegeChannelPreference.Channel.ADB);
     }
 
+    void applyOfflineTcpip5555Now() {
+        rootWorker.execute(() -> {
+            try {
+                if (directAdb == null) directAdb = new DirectAdbConnection(app);
+                LocalAdbDiscovery.Endpoint endpoint = LocalAdbDiscovery.find(app, false, 3000L);
+                if (endpoint != null && directAdb.connect(endpoint.host(), endpoint.port())) {
+                    if (directAdb.enableTcpip5555IfNeeded()) {
+                        BridgeLog.info("direct_adb_tcpip_5555_applied_live");
+                    }
+                }
+            } catch (Exception ignored) { }
+        });
+    }
+
     /** Stop the previous privileged PCM owner before the ADB shell claims port 17580. */
     private void handoffToDirectChannel() {
-        if (directSettingsSuspended || channel != PrivilegeChannelPreference.Channel.ADB || rootTransport != null) return;
-        stopRootChannel();
+        if (directSettingsSuspended || channel != PrivilegeChannelPreference.Channel.ADB) return;
+        if (rootTransport != null && bridgeRunning()) return;
+        detachRootChannel();
         disconnectShizuku();
+        directStarting.set(false);
         startDirectChannel();
     }
 
@@ -121,6 +147,22 @@ public final class ShizukuBridgeManager {
         long deadline = android.os.SystemClock.elapsedRealtime() + 20_000;
         int attempts = 0;
         Exception lastFailure = null;
+        boolean offlineTcpipEnabled = app.getSharedPreferences("direct_adb", 0)
+                .getBoolean("offline_tcpip_5555", false);
+        if (offlineTcpipEnabled) {
+            try {
+                directAdb.disconnect();
+                directAdb.setTimeout(3, java.util.concurrent.TimeUnit.SECONDS);
+                if (directAdb.connect("127.0.0.1", 5555)) {
+                    BridgeLog.info("direct_adb_connect_succeeded via=tcpip_5555");
+                    return true;
+                }
+            } catch (Exception ignored) {
+                // Fall through to wireless debugging mDNS discovery.
+            } finally {
+                directAdb.setTimeout(15, java.util.concurrent.TimeUnit.SECONDS);
+            }
+        }
         while (android.os.SystemClock.elapsedRealtime() < deadline
                 && generation == privilegeGeneration.get()
                 && channel == PrivilegeChannelPreference.Channel.ADB) {
@@ -147,6 +189,16 @@ public final class ShizukuBridgeManager {
                             BridgeLog.info("direct_adb_usb_debugging_enabled reconnecting=true");
                             directAdb.disconnect();
                             Thread.sleep(600);
+                            continue;
+                        }
+                        if (offlineTcpipEnabled && directAdb.enableTcpip5555IfNeeded()) {
+                            BridgeLog.info("direct_adb_tcpip_5555_enabled reconnecting=true");
+                            directAdb.disconnect();
+                            Thread.sleep(600);
+                            if (directAdb.connect("127.0.0.1", 5555)) {
+                                BridgeLog.info("direct_adb_connect_succeeded via=tcpip_5555_after_enable");
+                                return true;
+                            }
                             continue;
                         }
                         BridgeLog.info("direct_adb_connect_succeeded attempts=" + attempts);

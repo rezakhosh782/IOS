@@ -26,6 +26,7 @@ public final class iTamasInCallService extends InCallService {
 
     private final RemoteOutputTail outputTail = new RemoteOutputTail();
     private long scheduledTailDeadline;
+    private boolean remoteMicMutedByService;
     private int lastAudioRoute = -1;
 
     @Override public void onCallAudioStateChanged(android.telecom.CallAudioState state) {
@@ -152,6 +153,22 @@ public final class iTamasInCallService extends InCallService {
         BridgeLog.info("local_audio_policy mode=" + AppConfig.mode(this)
                 + " silence=" + shouldSilence);
         localAudio.update(shouldSilence, policyTransport);
+        boolean muteMicPref = getSharedPreferences("call_audio_prefs", MODE_PRIVATE)
+                .getBoolean("mute_android_mic_on_remote_call", true);
+        boolean wantMicMute = shouldSilence && muteMicPref && !terminal;
+        if (wantMicMute && !remoteMicMutedByService) {
+            try {
+                setMuted(true);
+                remoteMicMutedByService = true;
+                BridgeLog.info("local_mic_muted_for_remote_call muted=true");
+            } catch (RuntimeException ignored) { }
+        } else if (!wantMicMute && remoteMicMutedByService) {
+            try {
+                setMuted(false);
+                remoteMicMutedByService = false;
+                BridgeLog.info("local_mic_muted_for_remote_call muted=false");
+            } catch (RuntimeException ignored) { }
+        }
         // Multiple native calls cannot safely share a global mute-repair decision.
         localAudio.updateWatchdog(shouldSilence,
                 liveCalls.toString() + transports, transports);

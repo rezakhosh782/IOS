@@ -444,9 +444,11 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
                   deviceInformationRevision == revision else { return }
             let payload = Data(response.detail.utf8)
             if lightweight, let current = deviceInformation {
-                deviceInformation = try AndroidAgentMetadata.mergingMetrics(payload, expectedID: identity, into: current)
+                let merged = try AndroidAgentMetadata.mergingMetrics(payload, expectedID: identity, into: current)
+                if merged != current { deviceInformation = merged }
             } else {
-                deviceInformation = try AndroidAgentMetadata.decode(payload, expectedID: identity)
+                let decoded = try AndroidAgentMetadata.decode(payload, expectedID: identity)
+                if decoded != deviceInformation { deviceInformation = decoded }
             }
             await AgentVerboseTraceRecorder.shared.recordEvent(source: "APP", category: "voble", phase: "battery_metadata",
                 title: "Bluetooth Power Metadata", fields: [
@@ -1145,6 +1147,9 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         traceConnectionEvent(phase: "write_not_permitted", title: "VoBLE GATT write rejected",
             fields: ["channel": characteristic.uuid == Self.pairingUUID ? "pairing" : "control",
                      "attempt": String(retry)], isFailure: true)
+        if let peripheral {
+            staleNotifiableCharacteristics.removeAll { $0.0 == peripheral.identifier }
+        }
         guard retry <= 1, let peripheral else {
             writeBatches.removeAll()
             failAuthentication("Bluetooth write was denied. Turn Bluetooth off and on on both phones, then reconnect.")
@@ -1152,7 +1157,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         }
         invalidateServices()
         discoveryRetries = retry
-        peripheral.discoverServices([Self.serviceUUID])
+        peripheral.discoverServices(nil)
     }
 
     private func handleControlMessage(_ data: Data) {
@@ -1190,9 +1195,9 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
                    let data = try? JSONSerialization.data(withJSONObject: body) {
                     if let current = deviceInformation,
                        let merged = try? AndroidAgentMetadata.mergingMetrics(data, expectedID: identity, into: current) {
-                        deviceInformation = merged
+                        if merged != current { deviceInformation = merged }
                     } else if let decoded = try? AndroidAgentMetadata.decode(data, expectedID: identity) {
-                        deviceInformation = decoded
+                        if decoded != deviceInformation { deviceInformation = decoded }
                     }
                 }
             } else if envelope.command == "sms_event" {

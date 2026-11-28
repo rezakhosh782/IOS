@@ -110,6 +110,8 @@ public final class VoBLEGattServer implements AutoCloseable {
     private boolean adapterNameChanged;
     private boolean includeAdvertisedName = true;
     private long generation;
+    private BluetoothGattService activeService;
+    private long lastServiceChangedAt;
 
     // Up to 80 ms of audio, including the in-flight packet. Keep the next
     // frame queued so onNotificationSent can feed the stack immediately rather
@@ -136,7 +138,8 @@ public final class VoBLEGattServer implements AutoCloseable {
             server = manager.openGattServer(context, callback(token));
             if (server == null) { failStart(-1); return false; }
             BluetoothGattService service = createService();
-            if (!server.addService(service)) { failStart(-2); return false; }
+            activeService = service;
+            if (!server.addService(service)) { activeService = null; failStart(-2); return false; }
             return true;
         } catch (RuntimeException error) {
             com.itamas.BridgeLog.info("voble_gatt_start_exception type=" + error.getClass().getSimpleName());
@@ -566,7 +569,14 @@ public final class VoBLEGattServer implements AutoCloseable {
                             id, value, VoBLEProtocol.MESSAGE_PAIRING);
                     else if (CONTROL_RX_UUID.equals(characteristic.getUuid())) acceptMessage(
                             id, value, VoBLEProtocol.MESSAGE_CONTROL);
-                    else if (AUDIO_UPLINK_UUID.equals(characteristic.getUuid())) listener.onAudioWrite(id, value.clone());
+                    else if (AUDIO_UPLINK_UUID.equals(characteristic.getUuid())) {
+                        if (value.length == 2 && !channel.isReady(id)) {
+                            com.itamas.BridgeLog.info("voble_stale_gatt_cache_detected bytes=2 channel=audio");
+                            triggerServiceChangedLocked();
+                        } else {
+                            listener.onAudioWrite(id, value.clone());
+                        }
+                    }
                     else status = BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED;
                 }
                 if (responseNeeded) server.sendResponse(device, requestId, status, offset, null);
@@ -662,7 +672,30 @@ public final class VoBLEGattServer implements AutoCloseable {
         listener.onAdvertisingFailed(code);
     }
 
+    /**
+     * Force Android's GATT stack to emit a BLE Service Changed (0x2A05) indication
+     * to connected bonded peers (such as iOS) whose ATT handle cache drifted after
+     * repeated Bluetooth off/on cycles.
+     */
+    @SuppressLint("MissingPermission")
+    private void triggerServiceChangedLocked() {
+        if (server == null || activeService == null) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastServiceChangedAt < 4_000L) return;
+        lastServiceChangedAt = now;
+        try {
+            com.itamas.BridgeLog.info("voble_gatt_refreshing_service_for_cache_invalidation");
+            server.removeService(activeService);
+            BluetoothGattService fresh = createService();
+            activeService = fresh;
+            server.addService(fresh);
+        } catch (RuntimeException error) {
+            com.itamas.BridgeLog.info("voble_gatt_service_refresh_failed type=" + error.getClass().getSimpleName());
+        }
+    }
+
     @Override @SuppressLint("MissingPermission") public synchronized void close() {
+        activeService = null;
         ++generation;
         // Fence callbacks before closing, then retire all ownership ourselves:
         // callbacks from the old server are intentionally ignored after this point.
