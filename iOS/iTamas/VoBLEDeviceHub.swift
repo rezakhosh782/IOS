@@ -59,6 +59,7 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
     private var callActive = false
     private var recoveryAgentID: String?
     private var recoveryCandidates: [UUID: String] = [:]
+    private var authorizedAccessoryIDs: Set<UUID> = []
 
     init(radio: VoBLERadioController? = nil, pairingStore: any VoBLEPairingStoring = VoBLEPairingStore(),
          knownPeripheral: ((UUID) -> Bool)? = nil,
@@ -98,14 +99,16 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
         }
         self.radio.onAccessoryAuthorized = { [weak self] id in
             guard let self else { return }
+            self.authorizedAccessoryIDs.insert(id)
             self.enabled = true
             self.selectedPeripheralID = id
             let session = self.prepare(peripheralID: id)
             session.central.start()
             if self.radio.poweredOn {
                 if let peer = self.radio.discoveredPeers.first(where: { $0.id == id }) {
-                    session.central.connect(peer)
+                    self.connect(peer)
                 } else {
+                    self.radio.rescan()
                     self.attemptReconnect(id)
                 }
             }
@@ -368,6 +371,13 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
         guard enabled, !pending.contains(where: { $0.id == peer.id }),
               sessions[peer.id]?.central.state != .ready, handshake != peer.id else { return }
         if !known {
+            // If the user just authorized this peripheral via AccessorySetupKit,
+            // connect immediately to begin the 6-digit pairing handshake without
+            // needing a separate "Nearby Android Devices" tap.
+            if authorizedAccessoryIDs.contains(peer.id) {
+                connect(peer)
+                return
+            }
             // Names/RSSI are discovery hints, never identities. Probe at most 3
             // rotated addresses, without granting media or permitting new pairing.
             guard !callActive, !sessions.values.contains(where: { $0.audio.running }),

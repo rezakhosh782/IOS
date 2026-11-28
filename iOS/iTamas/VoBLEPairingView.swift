@@ -78,6 +78,8 @@ struct VoBLEPairingView: View {
                                     model.vobleHub.radio.presentAccessorySetupPicker { error in
                                         if let error {
                                             qrMessage = error.localizedDescription
+                                        } else if let peer = visiblePeers.first {
+                                            model.vobleHub.connect(peer, qr: scannedQR)
                                         }
                                     }
                                 }
@@ -104,6 +106,8 @@ struct VoBLEPairingView: View {
                                     model.vobleHub.radio.presentAccessorySetupPicker { error in
                                         if let error {
                                             qrMessage = error.localizedDescription
+                                        } else if let peer = visiblePeers.first {
+                                            model.vobleHub.connect(peer, qr: scannedQR)
                                         }
                                     }
                                 }
