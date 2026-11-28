@@ -1323,7 +1323,7 @@ extension VoBLECentralController: @preconcurrency CBCentralManagerDelegate {
             self.finishStaleUnsubscriptionReset(for: peripheral)
         }
         staleUnsubscriptionTimeout = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(3), execute: timeout)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(600), execute: timeout)
     }
 
     private func finishStaleUnsubscriptionReset(for peripheral: CBPeripheral) {
@@ -1428,7 +1428,7 @@ extension VoBLECentralController: @preconcurrency CBPeripheralDelegate {
             // tearing down the link in an infinite reconnect loop.
             if enabled && !BridgeUserConnection.paused {
                 serviceDiscoveryRetries += 1
-                let delayMs = min(1500, 500 + serviceDiscoveryRetries * 150)
+                let delayMs = min(600, 200 + serviceDiscoveryRetries * 100)
                 Task { @MainActor [weak self, weak peripheral] in
                     try? await Task.sleep(for: .milliseconds(delayMs))
                     guard let self, let peripheral, self.enabled, !BridgeUserConnection.paused,
@@ -1473,7 +1473,7 @@ extension VoBLECentralController: @preconcurrency CBPeripheralDelegate {
                 // A bounded rediscovery; never weaken required authentication or
                 // silently accept an incomplete/old GATT database.
                 Task { [weak self, weak peripheral] in
-                    try? await Task.sleep(nanoseconds: UInt64(retries) * 500_000_000)
+                    try? await Task.sleep(nanoseconds: UInt64(retries) * 200_000_000)
                     guard let self, let peripheral, self.acceptsCallback(from: peripheral),
                           self.discoveryRetries == retries, self.currentService == nil,
                           peripheral.state == .connected else { return }

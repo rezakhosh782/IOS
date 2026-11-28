@@ -24,14 +24,11 @@ struct iTamasLiveActivityWidget: Widget {
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     if usesAgentList(state) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Label(state.agentDeviceName ?? "Android", systemImage: "antenna.radiowaves.left.and.right")
+                        HStack(spacing: 5) {
+                            Text(state.agentDeviceName ?? "Android")
                                 .font(.caption.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
                             if state.phase != .offline && state.bluetoothOnline == true {
-                                Text("Bluetooth")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(.blue)
-                                    .lineLimit(1)
+                                BluetoothIcon(color: .blue)
                             }
                         }
                     } else {
@@ -40,9 +37,7 @@ struct iTamasLiveActivityWidget: Widget {
                 }
                 DynamicIslandExpandedRegion(.center) {
                     if usesAgentList(state) {
-                        if state.bluetoothOnline == true {
-                            BluetoothIcon(color: .blue)
-                        }
+                        EmptyView()
                     } else {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(idleTitle(state))
@@ -806,35 +801,33 @@ struct iTamasLiveActivityWidget: Widget {
     private func compactNotificationView(_ state: iTamasCallActivityAttributes.ContentState) -> some View {
         let hasSMS = state.latestSMSName != nil || state.lastEvent == .sms
         let hasMissedCall = (state.missedCallCount ?? 0) > 0
-        if hasSMS || hasMissedCall {
+        if state.phase == .offline {
+            BluetoothSlashedIcon()
+        } else if hasSMS || hasMissedCall {
             HStack(spacing: 3) {
                 if hasSMS { Image(systemName: "message.fill").foregroundStyle(.green) }
                 if hasMissedCall { Image(systemName: "phone.down.fill").foregroundStyle(.red) }
             }
             .font(.system(size: 11, weight: .semibold))
-        } else if state.phase == .offline {
-            BluetoothSlashedIcon()
         }
     }
 
     @ViewBuilder
     private func compactSignalView(_ state: iTamasCallActivityAttributes.ContentState) -> some View {
-        if state.phase == .offline {
-            BluetoothSlashedIcon()
-                .accessibilityLabel(PresentationLocalizer.t("Offline"))
-        } else {
-            let topLevel = min(4, max(0, state.cellularSIMs?.first?.level ?? 0))
-            let secondLevel = state.cellularSIMs?.dropFirst().first?.level.map { min(4, max(0, $0)) }
-            let assetName = secondLevel.map { "signal_dual_top-\(topLevel)_bottom-\($0)" }
-                ?? "signal_single_\(topLevel)"
-            Image(assetName)
-                .interpolation(.high)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 22, height: 22)
-                .environment(\.layoutDirection, .leftToRight)
-                .accessibilityLabel(PresentationLocalizer.t("Cellular signal"))
-        }
+        let isDual = (state.cellularSIMs?.count ?? 0) >= 2
+        let topLevel = state.phase == .offline ? 0 : min(4, max(0, state.cellularSIMs?.first?.level ?? 0))
+        let secondLevel: Int? = isDual
+            ? (state.phase == .offline ? 0 : min(4, max(0, state.cellularSIMs?.dropFirst().first?.level ?? 0)))
+            : nil
+        let assetName = secondLevel.map { "signal_dual_top-\(topLevel)_bottom-\($0)" }
+            ?? "signal_single_\(topLevel)"
+        Image(assetName)
+            .interpolation(.high)
+            .resizable()
+            .scaledToFit()
+            .frame(width: 22, height: 22)
+            .environment(\.layoutDirection, .leftToRight)
+            .accessibilityLabel(PresentationLocalizer.t(state.phase == .offline ? "Offline" : "Cellular signal"))
     }
 
     private func bridgeEventStrip(_ state: iTamasCallActivityAttributes.ContentState) -> some View {

@@ -345,6 +345,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var historyTransferStatus: [String: String] = [:]
     private var historyTransferTask: Task<Void, Never>?
     @Published var numberInput = ""
+    @Published var ussdResponseMessage: String?
     @Published var isOnline = false
     @Published private(set) var isReconnecting = false
     @Published var connectionMessage: String?
@@ -3265,7 +3266,34 @@ final class AppModel: ObservableObject {
         return local + " · " + detail
     }
 
+    func sendUSSDCode(_ code: String) async {
+        guard let agent = currentAndroidAgent else {
+            ussdResponseMessage = dashboardText("Connect the Android phone via Bluetooth", "گوشی اندروید را از طریق بلوتوث متصل کنید")
+            return
+        }
+        let slots = radioSlots(for: agent.id)
+        let selectedID = selectedSIMSlotID(for: agent.id)
+        guard let slot = slots.first(where: { $0.id == selectedID }) ?? slots.first else {
+            ussdResponseMessage = dashboardText("No active SIM found on Android", "سیم‌کارت فعالی روی اندروید یافت نشد")
+            return
+        }
+        do {
+            let reply = try await androidNetworkCommand("ussd", slot: slot, value: code)
+            ussdResponseMessage = reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? dashboardText("USSD request sent", "درخواست USSD ارسال شد")
+                : reply
+        } catch {
+            ussdResponseMessage = error.localizedDescription
+        }
+    }
+
     func dial() async {
+        let rawTrimmed = numberInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if (rawTrimmed.hasPrefix("*") || rawTrimmed.hasPrefix("#")),
+           rawTrimmed.hasSuffix("#"), rawTrimmed.count >= 3 {
+            await sendUSSDCode(rawTrimmed)
+            return
+        }
         let number = Self.validatedNumber(numberInput)
         guard !number.isEmpty, !dialSubmissionInFlight,
               pendingOutgoingCall == nil, !callLifecycleSnapshot.state.representsCall else { return }

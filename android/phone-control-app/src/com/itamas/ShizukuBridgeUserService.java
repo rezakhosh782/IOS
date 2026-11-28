@@ -1107,16 +1107,24 @@ public final class ShizukuBridgeUserService extends Binder {
                         Integer.toString(slot), Long.toBinaryString(mask)});
             }
         }
-        long applied = manager.getAllowedNetworkTypesForReason(
-                android.telephony.TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_USER);
-        boolean ok = switch (mode) {
-            case "5g", "auto" -> (applied & nr) != 0;
-            case "lte" -> (applied & lte) != 0 && (applied & nr) == 0;
-            case "3g" -> (applied & umts) != 0 && (applied & lte) == 0 && (applied & nr) == 0;
-            case "2g" -> (applied & gsm) != 0 && (applied & umts) == 0 && (applied & lte) == 0 && (applied & nr) == 0;
-            default -> applied == mask;
-        };
-        if (!ok) throw new IOException("Network preference was not applied (applied=" + applied + ")");
+        // Verify only when TelephonyManager is usable in shell context; on Android 14/15
+        // getAllowedNetworkTypesForReason can throw NPE even after the mode was applied.
+        if (manager != null) {
+            try {
+                long applied = manager.getAllowedNetworkTypesForReason(
+                        android.telephony.TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_USER);
+                boolean ok = switch (mode) {
+                    case "5g", "auto" -> (applied & nr) != 0;
+                    case "lte" -> (applied & lte) != 0 && (applied & nr) == 0;
+                    case "3g" -> (applied & umts) != 0 && (applied & lte) == 0 && (applied & nr) == 0;
+                    case "2g" -> (applied & gsm) != 0 && (applied & umts) == 0 && (applied & lte) == 0 && (applied & nr) == 0;
+                    default -> applied == mask;
+                };
+                if (!ok) throw new IOException("Network preference was not applied (applied=" + applied + ")");
+            } catch (NullPointerException | SecurityException ignored) {
+                // Mode was already applied via ITelephony or cmd phone above.
+            }
+        }
         return "ok";
     }
 

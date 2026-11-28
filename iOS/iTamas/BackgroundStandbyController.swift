@@ -1189,8 +1189,10 @@ final class IncomingSMSNotifier {
         guard let claim = SMSNotificationCoordinator.shared.claimLocal(
             agentID: message.sourceAgentID, deliveryID: message.deliveryID) else { return }
         let content = UNMutableNotificationContent()
-        content.title = displayName
-        content.subtitle = message.simDeliveryLabel
+        let cleanedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isSavedContact = !cleanedName.isEmpty && cleanedName != message.sender
+        content.title = isSavedContact ? cleanedName : message.sender
+        content.subtitle = isSavedContact ? "" : message.simDeliveryLabel
         content.body = message.content
         content.categoryIdentifier = "itamas.incoming_sms"
         var info = ["event": "incoming_sms_local", "sender": message.sender]

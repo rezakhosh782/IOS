@@ -85,7 +85,7 @@ struct BridgeDashboardView: View {
             HStack(alignment: .center, spacing: 4) {
                 device("BridgeAndroid", androidDeviceName, "", badge: nil, color: .green)
                 bridgeAnimation
-                device("BridgeiPhone", iPhoneDisplayName, "", badge: nil, color: .blue)
+                device("BridgeiPhone", "iPhone", "", badge: nil, color: .blue)
 
             }
         }

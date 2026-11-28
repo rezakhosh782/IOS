@@ -264,6 +264,31 @@ struct DialPadView: View {
         model.contacts.contact(for: model.numberInput)?.name
     }
 
+    private var closestContactSuggestion: (name: String, number: String)? {
+        let queryDigits = model.numberInput.filter(\.isNumber)
+        guard !queryDigits.isEmpty else { return nil }
+        if let exact = model.contacts.contact(for: model.numberInput) {
+            return (exact.name, exact.phoneNumbers.first ?? model.numberInput)
+        }
+        var bestPrefix: (String, String)?
+        var bestContains: (String, String)?
+        for contact in model.contacts.contacts {
+            for phone in contact.phoneNumbers {
+                let norm = phone.filter(\.isNumber)
+                guard !norm.isEmpty else { continue }
+                if norm.hasPrefix(queryDigits) || norm.hasSuffix(queryDigits) {
+                    bestPrefix = (contact.name, phone)
+                    break
+                }
+                if bestContains == nil && norm.contains(queryDigits) {
+                    bestContains = (contact.name, phone)
+                }
+            }
+            if bestPrefix != nil { break }
+        }
+        return bestPrefix ?? bestContains
+    }
+
     private var isCompact: Bool { horizontalSizeClass == .compact }
 
     var body: some View {
@@ -303,10 +328,37 @@ struct DialPadView: View {
                                     .frame(minHeight: metrics.numberHeight)
                                     .accessibilityIdentifier("dialpad.number")
 
-                                Text(matchedName ?? " ")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.green)
+                                if let suggestion = closestContactSuggestion {
+                                    Button {
+                                        model.numberInput = DialPadPasteSanitizer.sanitize(suggestion.number)
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "person.crop.circle.fill")
+                                                .font(.caption)
+                                                .foregroundStyle(.blue)
+                                            Text(suggestion.name)
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+                                            if matchedName == nil {
+                                                Text(suggestion.number)
+                                                    .font(.caption.monospacedDigit())
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                                    .environment(\.layoutDirection, .leftToRight)
+                                            }
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4)
+                                        .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
                                     .frame(minHeight: metrics.contactHeight)
+                                } else {
+                                    Text(" ")
+                                        .font(.subheadline.weight(.medium))
+                                        .frame(minHeight: metrics.contactHeight)
+                                }
 
                             }
                             .padding(.horizontal, 12)
@@ -343,23 +395,7 @@ struct DialPadView: View {
                 .scrollIndicators(.hidden)
             }
             .background(Color(uiColor: .systemBackground))
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    let connected = !BridgeUserConnection.paused && model.dialPadTransportPresentation != nil
-                    let status = Text(L10n.t(connected ? "Online" : "Offline"))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(connected ? Color.green : Color.red)
-                        .fixedSize()
-                    if #available(iOS 26.0, *) {
-                        status
-                    } else {
-                        status
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-                    }
-                }
-            }
+
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     if let agent = model.pairedAndroidAgents.first(where: \.isCurrent) {
@@ -383,6 +419,17 @@ struct DialPadView: View {
                 )
             }
             .onDisappear(perform: stopRepeatingDelete)
+            .alert(
+                dashboardText("USSD Response", "پاسخ USSD"),
+                isPresented: Binding(
+                    get: { model.ussdResponseMessage != nil },
+                    set: { if !$0 { model.ussdResponseMessage = nil } }
+                )
+            ) {
+                Button(L10n.t("OK"), role: .cancel) { model.ussdResponseMessage = nil }
+            } message: {
+                Text(model.ussdResponseMessage ?? "")
+            }
         }
     }
 
@@ -1956,21 +2003,11 @@ private struct SMSAccountPicker: View {
                 CompactSIMPicker(slots: slots,
                     selectedID: model.selectedSMSSlotID(for: agentID, recipient: recipient),
                     select: { slot in model.selectSMSSlot(slot.id, for: agentID, recipient: recipient) }) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "simcard.2")
-                            .font(.caption)
-                        Text(slots.first(where: { $0.id == model.selectedSMSSlotID(for: agentID, recipient: recipient) }).map { SIMCustomNameStore.displayName(for: $0) } ?? L10n.t("Sending cards"))
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                        if slots.count > 1 {
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.caption2)
-                        }
-                    }
-                    .foregroundStyle(.blue)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.blue.opacity(0.10), in: Capsule())
+                    Image(systemName: "simcard")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.blue)
+                        .padding(7)
+                        .background(Color.blue.opacity(0.10), in: Circle())
                 }
                 .disabled(slots.count < 2)
                 .accessibilityLabel(L10n.t("Sending the line,\(slots.first(where: { $0.id == model.selectedSMSSlotID(for: agentID, recipient: recipient) })?.label ?? "Android Default SMS Card")"))

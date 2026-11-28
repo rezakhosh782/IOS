@@ -297,7 +297,7 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
         // advertiser is ready. A fixed capped backoff avoids a hot retry loop
         // while ensuring a later-ready adapter doesn't require reopening iTamas.
         int exponent = (int) Math.min(1L, attempt - 1L);
-        long delay = Math.min(4_000L, 1500L << exponent);
+        long delay = Math.min(1_000L, 400L << exponent);
         BridgeLog.info("voble_gatt_advertising_retry_scheduled attempt=" + attempt
                 + " delay_ms=" + delay + " code=" + code);
         mainHandler.postDelayed(advertisingRetry, delay);
@@ -497,6 +497,39 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                 } catch (Exception unavailable) {
                     result = VoBLECallController.Result.failure("network_unavailable",
                             unavailable.getMessage() == null ? "Android network settings unavailable" : unavailable.getMessage());
+                }
+            } else if ("ussd".equals(action)) {
+                try {
+                    int sub = body.optInt("subscription", -1);
+                    String code = body.optString("value", "").trim();
+                    if (code.isEmpty()) throw new IllegalArgumentException("Empty USSD code");
+                    android.telephony.TelephonyManager tm = getSystemService(android.telephony.TelephonyManager.class);
+                    if (tm == null) throw new IllegalStateException("Telephony unavailable");
+                    if (sub >= 0) tm = tm.createForSubscriptionId(sub);
+                    final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+                    final java.util.concurrent.atomic.AtomicReference<String> replyRef = new java.util.concurrent.atomic.AtomicReference<>("");
+                    final java.util.concurrent.atomic.AtomicReference<String> errRef = new java.util.concurrent.atomic.AtomicReference<>(null);
+                    tm.sendUssdRequest(code, new android.telephony.TelephonyManager.UssdResponseCallback() {
+                        @Override public void onReceiveUssdResponse(android.telephony.TelephonyManager telephonyManager, String request, CharSequence response) {
+                            replyRef.set(response == null ? "" : response.toString());
+                            latch.countDown();
+                        }
+                        @Override public void onReceiveUssdResponseFailed(android.telephony.TelephonyManager telephonyManager, String request, int failureCode) {
+                            errRef.set("USSD failed (code " + failureCode + ")");
+                            latch.countDown();
+                        }
+                    }, new android.os.Handler(android.os.Looper.getMainLooper()));
+                    boolean done = latch.await(15, java.util.concurrent.TimeUnit.SECONDS);
+                    if (!done) {
+                        result = VoBLECallController.Result.failure("ussd_timeout", "USSD request timed out");
+                    } else if (errRef.get() != null) {
+                        result = VoBLECallController.Result.failure("ussd_failed", errRef.get());
+                    } else {
+                        result = VoBLECallController.Result.success(replyRef.get());
+                    }
+                } catch (Exception unavailable) {
+                    result = VoBLECallController.Result.failure("ussd_unavailable",
+                            unavailable.getMessage() == null ? "USSD failed" : unavailable.getMessage());
                 }
             } else if ("hotspot_set".equals(action)) {
                 try {

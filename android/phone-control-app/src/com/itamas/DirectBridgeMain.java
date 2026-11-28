@@ -18,9 +18,9 @@ public final class DirectBridgeMain {
             if (android.os.Process.myUid() != 2000) throw new SecurityException("Shell identity required");
             if (args.length != 3) throw new IllegalArgumentException("package port owner required");
             int ownerPid = Integer.parseInt(args[2]);
-            if (ownerPid <= 0) throw new SecurityException("Invalid owner");
-            File ownerProc = new File("/proc/" + ownerPid);
-            String ownerStart = readProcessStart(ownerPid);
+            if (ownerPid < 0) throw new SecurityException("Invalid owner");
+            File ownerProc = ownerPid > 0 ? new File("/proc/" + ownerPid) : null;
+            String ownerStart = ownerPid > 0 ? readProcessStart(ownerPid) : "";
             if (Looper.myLooper() == null) Looper.prepareMainLooper();
             BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
             String token = input.readLine();
@@ -35,26 +35,28 @@ public final class DirectBridgeMain {
             ShizukuBridgeUserService active = service;
             Thread serverThread = new Thread(() -> {
             try (ServerSocket server = new ServerSocket(Integer.parseInt(args[1]), 4, InetAddress.getLoopbackAddress())) {
-                Thread lifetime = new Thread(() -> {
-                    // ADB closes when Wi-Fi is disabled; the authenticated localhost
-                    // bridge must continue serving the same app process offline.
-                    while (!server.isClosed()) {
-                        if (!ownerProc.exists()) break;
-                        if (!ownerStart.isEmpty()) {
-                            String current = readProcessStart(ownerPid);
-                            if (!current.isEmpty() && !ownerStart.equals(current)) break;
+                if (ownerProc != null) {
+                    Thread lifetime = new Thread(() -> {
+                        // ADB closes when Wi-Fi is disabled; the authenticated localhost
+                        // bridge must continue serving the same app process offline.
+                        while (!server.isClosed()) {
+                            if (!ownerProc.exists()) break;
+                            if (!ownerStart.isEmpty()) {
+                                String current = readProcessStart(ownerPid);
+                                if (!current.isEmpty() && !ownerStart.equals(current)) break;
+                            }
+                            try { Thread.sleep(1000); }
+                            catch (InterruptedException interrupted) {
+                                Thread.currentThread().interrupt(); break;
+                            }
                         }
-                        try { Thread.sleep(1000); }
-                        catch (InterruptedException interrupted) {
-                            Thread.currentThread().interrupt(); break;
-                        }
-                    }
-                    try { server.close(); } catch (Exception ignored) {}
-                    active.shutdown();
-                    System.exit(0);
-                }, "itamas-direct-owner");
-                lifetime.setDaemon(true);
-                lifetime.start();
+                        try { server.close(); } catch (Exception ignored) {}
+                        active.shutdown();
+                        System.exit(0);
+                    }, "itamas-direct-owner");
+                    lifetime.setDaemon(true);
+                    lifetime.start();
+                }
                 java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool();
                 try {
                     while (!server.isClosed()) {

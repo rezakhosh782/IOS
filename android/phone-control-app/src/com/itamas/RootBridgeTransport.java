@@ -45,6 +45,21 @@ final class RootBridgeTransport implements PrivilegedBridgeCoordinator.Transport
         this.ownerFile = ownerFile;
     }
 
+    static RootBridgeTransport reconnectExisting(Context context) {
+        android.content.SharedPreferences prefs = context.getSharedPreferences("direct_adb", 0);
+        int port = prefs.getInt("bridge_port", -1);
+        String token = prefs.getString("bridge_token", "");
+        if (port <= 0 || token == null || !token.matches("[0-9a-f]{48}")) return null;
+        RootBridgeTransport transport = new RootBridgeTransport(null, port, token, null);
+        try {
+            transport.status();
+            BridgeLog.info("direct_adb_reattached_localhost port=" + port);
+            return transport;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     static RootBridgeTransport startAdb(Context context, DirectAdbConnection adb) throws Exception {
         int port = 20000 + new SecureRandom().nextInt(30000);
         String token = randomToken();
@@ -56,7 +71,7 @@ final class RootBridgeTransport implements PrivilegedBridgeCoordinator.Transport
         // localhost requests; close() explicitly asks it to shut down.
         String command = "shell:exec 3<&0; CLASSPATH='" + shellEscape(context.getApplicationInfo().sourceDir)
                 + "' /system/bin/toybox setsid /system/bin/app_process /system/bin com.itamas.DirectBridgeMain '"
-                + shellEscape(context.getPackageName()) + "' " + port + " " + android.os.Process.myPid()
+                + shellEscape(context.getPackageName()) + "' " + port + " 0"
                 + " <&3 3<&- >'" + remoteLog + "' 2>&1 & exec 3<&-; wait";
         io.github.muntashirakon.adb.AdbStream stream = adb.openStream(command);
         RootBridgeTransport transport = new RootBridgeTransport(null, port, token, lease);
@@ -81,7 +96,14 @@ final class RootBridgeTransport implements PrivilegedBridgeCoordinator.Transport
             output.start();
             long deadline = SystemClock.elapsedRealtime() + STARTUP_TIMEOUT_MS;
             while (SystemClock.elapsedRealtime() < deadline) {
-                try { transport.status(); return transport; }
+                try {
+                    transport.status();
+                    context.getSharedPreferences("direct_adb", 0).edit()
+                            .putInt("bridge_port", port)
+                            .putString("bridge_token", token)
+                            .apply();
+                    return transport;
+                }
                 catch (Exception unavailable) { Thread.sleep(150); }
             }
             String diagnostic = readAdbFile(adb, remoteLog);

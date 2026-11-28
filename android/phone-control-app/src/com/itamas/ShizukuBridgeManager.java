@@ -195,12 +195,15 @@ public final class ShizukuBridgeManager {
         rootWorker.execute(() -> {
             RootBridgeTransport transport = null;
             try {
-                android.content.SharedPreferences prefs = app.getSharedPreferences("direct_adb", 0);
-                if (!prefs.getBoolean("paired", false) && prefs.getString("host", "").isEmpty())
-                    throw new IllegalStateException("pairing_required");
-                if (directAdb == null) directAdb = new DirectAdbConnection(app);
-                if (!connectDirectAdbWithRetry(generation)) return;
-                transport = RootBridgeTransport.startAdb(app, directAdb);
+                transport = RootBridgeTransport.reconnectExisting(app);
+                if (transport == null) {
+                    android.content.SharedPreferences prefs = app.getSharedPreferences("direct_adb", 0);
+                    if (!prefs.getBoolean("paired", false) && prefs.getString("host", "").isEmpty())
+                        throw new IllegalStateException("pairing_required");
+                    if (directAdb == null) directAdb = new DirectAdbConnection(app);
+                    if (!connectDirectAdbWithRetry(generation)) return;
+                    transport = RootBridgeTransport.startAdb(app, directAdb);
+                }
                 RootBridgeTransport ready = transport;
                 worker.execute(() -> {
                     try {

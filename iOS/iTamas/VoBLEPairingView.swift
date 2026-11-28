@@ -45,37 +45,84 @@ struct VoBLEPairingView: View {
                     }
 
                     if model.vobleHub.pairingState != .ready {
-                        Button {
-                            qrMessage = ""
-                            model.resumeBridgeConnection(.bluetooth)
-                            model.vobleHub.radio.rescan()
-                            if #available(iOS 18.0, *) {
-                                model.vobleHub.radio.presentAccessorySetupPicker { error in
-                                    if let error {
-                                        qrMessage = error.localizedDescription
-                                    }
-                                    if let firstPeer = visiblePeers.first {
-                                        model.vobleHub.connect(firstPeer, qr: scannedQR)
+                        let hasKnownGateway = !PairedAndroidDeviceStore.records().isEmpty
+                        if hasKnownGateway {
+                            // SimBridge-style: Reconnect Gateway without reopening AccessorySetupKit picker
+                            Button {
+                                qrMessage = ""
+                                model.resumeBridgeConnection(.bluetooth)
+                                model.vobleHub.start()
+                                model.vobleHub.radio.rescan()
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "arrow.triangle.2.circlepath")
+                                    Text(dashboardText("Reconnect Gateway", "اتصال مجدد به درگاه"))
+                                    Spacer(minLength: 0)
+                                }
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.blue)
+                            .disabled(model.callLifecycleSnapshot.state.representsCall)
+                            .padding(.top, 4)
+
+                            // SimBridge-style: Find a Different Gateway (opens AccessorySetupKit picker)
+                            Button {
+                                qrMessage = ""
+                                model.resumeBridgeConnection(.bluetooth)
+                                model.vobleHub.radio.rescan()
+                                if #available(iOS 18.0, *) {
+                                    model.vobleHub.radio.presentAccessorySetupPicker { error in
+                                        if let error {
+                                            qrMessage = error.localizedDescription
+                                        }
                                     }
                                 }
-                            } else if let firstPeer = visiblePeers.first {
-                                model.vobleHub.connect(firstPeer, qr: scannedQR)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "antenna.radiowaves.left.and.right")
+                                    Text(dashboardText("Find a Different Gateway", "جستجوی درگاه دیگر"))
+                                    Spacer(minLength: 0)
+                                }
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
                             }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Spacer(minLength: 0)
-                                Image(systemName: "antenna.radiowaves.left.and.right")
-                                Text(dashboardText("Pair Android Device", "جفت‌سازی دستگاه اندروید"))
-                                Spacer(minLength: 0)
+                            .buttonStyle(.bordered)
+                            .tint(.blue)
+                            .disabled(model.callLifecycleSnapshot.state.representsCall)
+                        } else {
+                            Button {
+                                qrMessage = ""
+                                model.resumeBridgeConnection(.bluetooth)
+                                model.vobleHub.radio.rescan()
+                                if #available(iOS 18.0, *) {
+                                    model.vobleHub.radio.presentAccessorySetupPicker { error in
+                                        if let error {
+                                            qrMessage = error.localizedDescription
+                                        }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "antenna.radiowaves.left.and.right")
+                                    Text(dashboardText("Pair Android Device", "جفت‌سازی دستگاه اندروید"))
+                                    Spacer(minLength: 0)
+                                }
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
                             }
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
+                            .buttonStyle(.borderedProminent)
+                            .tint(.blue)
+                            .disabled(model.callLifecycleSnapshot.state.representsCall)
+                            .padding(.top, 4)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.blue)
-                        .disabled(model.callLifecycleSnapshot.state.representsCall)
-                        .padding(.top, 4)
                     }
                 }
                 .frame(maxWidth: .infinity)
