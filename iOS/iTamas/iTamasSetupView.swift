@@ -403,7 +403,7 @@ enum iTamasSettingsPage: Hashable, Identifiable {
     case device(String), deviceInfo(String)
     case status, network, prefixes, bluetooth, bluetoothPair, bluetoothStatus, relay, tls, tlsGuide
     case audioBuffer, importCallHistory, importSMSHistory
-    case calls, background, forwarding, widgets, order, widgetGuide, islandGuide
+    case calls, background, widgets, order, widgetGuide, islandGuide
     case preferences, accessibility, help, diagnostics, localCheck, cloudCheck, permissions
     case logs, feedback, feedbackPreview, guide, networkGuide, about
 
@@ -439,7 +439,6 @@ enum iTamasSettingsPage: Hashable, Identifiable {
         case .tlsGuide: return L10n.t("Domain Name Direct Tutorial")
         case .calls: return L10n.t("Call and Text")
         case .background: return L10n.t("Running in the background")
-        case .forwarding: return L10n.t("Notification of forwarding")
         case .widgets: return L10n.t("Dynamic Island")
         case .order: return L10n.t("Device display order")
         case .widgetGuide: return L10n.t("Desktop widget")
@@ -579,7 +578,7 @@ private struct iTamasSettingsHomeContent: View, Equatable {
             }
             Section {
                 link(.bluetoothPair, "wave.3.right", detail: "Bluetooth")
-                link(.calls, "phone", detail: L10n.t("Call Notification, SMS & Forwarding"))
+                link(.calls, "phone", detail: L10n.t("Call and Text"))
                 link(.widgets, "platter.filled.top.iphone", detail: "Connection status at a glance")
                 link(.preferences, "paintpalette", detail: "Theme, appearance and language")
             }
@@ -624,7 +623,6 @@ struct iTamasSettingsView: View {
     private var smsNotificationSound = IPhoneSMSNotificationSound.defaultValue
     @AppStorage(FeedbackUploader.descriptionKey) private var feedbackDescription = ""
     @AppStorage(FeedbackUploader.remarkKey) private var feedbackRemark = ""
-    @State private var forwardingConfig = NotificationForwardingStore.load()
     @State private var feedbackUploadStatus = ""
     @State private var feedbackUploading = false
     @State private var relayURL = RelayConfiguration.effectiveURL(
@@ -736,7 +734,6 @@ struct iTamasSettingsView: View {
         case .bluetoothPair: VoBLEPairingView()
         case .tls: RemoteDirectSettingsView()
         case .tlsGuide: RemoteDirectGuideView(context: .firstPairing, embedded: true)
-        case .forwarding: NotificationForwardingView()
         case .logs: AgentVerboseTraceView(api: model.verboseDiagnosticsAPI)
         default: settingsForm(page)
         }
@@ -899,17 +896,6 @@ struct iTamasSettingsView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("settings.smsNotificationSound")
-                    Divider().padding(.leading, 42)
-                    Toggle(isOn: $forwardingConfig.enabled) {
-                        bridgeSettingsRow(L10n.t("Enable notification forwarding"), "bell.badge", .orange) { EmptyView() }
-                    }
-                    .onChange(of: forwardingConfig.enabled) { enabled in
-                        var config = NotificationForwardingStore.load()
-                        config.enabled = enabled
-                        NotificationForwardingStore.save(config)
-                    }
-                    .onAppear { forwardingConfig = NotificationForwardingStore.load() }
-                    bridgeSettingsLink(.forwarding, L10n.t("Forward target"), "arrowshape.turn.up.right", .orange)
                     Divider().padding(.leading, 42)
                     Button(action: testBridgeNotification) {
                         bridgeSettingsRow(dashboardText("Send test notification", "ارسال اعلان آزمایشی"),
@@ -1385,17 +1371,6 @@ struct iTamasSettingsView: View {
                     .onChange(of: backgroundStandbyEnabled) { model.setBackgroundStandbyEnabled($0) }
                     .accessibilityIdentifier("backgroundStandby")
                 settingHint("Use silent audio to help maintain the background connection. Keeping this enabled may increase battery use.")
-            }
-            Section {
-                Toggle(isOn: $forwardingConfig.enabled) { Label(L10n.t("Enable notification forwarding"), systemImage: "bell.badge") }
-                    .onChange(of: forwardingConfig.enabled) { enabled in
-                        var config = NotificationForwardingStore.load()
-                        config.enabled = enabled
-                        NotificationForwardingStore.save(config)
-                    }
-                    .onAppear { forwardingConfig = NotificationForwardingStore.load() }
-                settingHint("Let your Android device forward selected alerts to saved destinations. Configure the targets below; changes apply with the next pairing.")
-                NavigationLink(L10n.t("Forward target"), value: iTamasSettingsPage.forwarding)
             }
         case .background: backgroundSection
         case .widgets:
@@ -2174,271 +2149,6 @@ private struct BridgePairingScanner: UIViewControllerRepresentable {
             finished = true
             onResult(result)
         }
-    }
-}
-
-enum NotificationForwardingChannel: String, CaseIterable, Codable, Identifiable, Sendable {
-    case bark, discord, slack, wecom, feishu, telegram, qq, webhook
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .bark: return L10n.t("Bark")
-        case .discord: return L10n.t("Discord")
-        case .slack: return L10n.t("Slack")
-        case .wecom: return L10n.t("Corporate WeChat")
-        case .feishu: return L10n.t("Fly Book Custom Robot")
-        case .telegram: return L10n.t("Telegram Bot")
-        case .qq: return L10n.t("QQ Official Bot")
-        case .webhook: return L10n.t("The Universal Webhook")
-        }
-    }
-}
-
-struct NotificationForwardingDestination: Codable, Identifiable, Equatable, Sendable {
-    var id = UUID()
-    var enabled = true
-    var name = ""
-    var channel: NotificationForwardingChannel = .webhook
-    var webhookURL = ""
-    var token = ""
-    var chatID = ""
-    var deviceKey: String? = nil
-    var secret = ""
-    var sendSMS = true
-    var sendIncomingCall = true
-    var sendMissedCall = true
-    var includeBody = true
-    var includeNumber = true
-    var template = """
-    {event}
-    Equipment:{device}
-    Number:{number}
-    Sender:{sender}
-    Content:{content}
-    Time:{time}
-    """
-    var missedTemplate: String? = nil
-
-
-    /// Match the Android forwarder's required inputs without contacting a service.
-    var validationMessage: String? {
-        guard enabled else { return nil }
-        let value = webhookURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = URLComponents(string: value)
-        if !value.isEmpty {
-            guard let parts, ["http", "https"].contains(parts.scheme?.lowercased() ?? ""),
-                  let host = parts.host, !host.isEmpty, !host.contains(where: { $0.isWhitespace }),
-                  parts.user == nil, parts.password == nil, parts.fragment == nil else {
-                return L10n.t("Please enter a valid Webhook Address.")
-            }
-        }
-        switch channel {
-        case .bark:
-            if !value.isEmpty && parts?.scheme?.lowercased() != "https" { return L10n.t("Bark Address Needed HTTPS.") }
-            let pathKey = parts?.path.split(separator: "/").last.map(String.init) ?? ""
-            if (deviceKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               value.isEmpty || pathKey.isEmpty || pathKey == "push" { return L10n.t("Please fill in Bark Device Key.") }
-        case .telegram, .qq:
-            if chatID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return L10n.t("Please fill in Chat ID Or OpenID.") }
-            if (value.isEmpty || channel == .qq), token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return L10n.t("Please fill in Bot Token.")
-            }
-        default:
-            if value.isEmpty { return L10n.t("Please fill in Webhook Address.") }
-        }
-        return nil
-    }
-}
-
-struct NotificationForwardingConfig: Codable, Equatable, Sendable {
-    var enabled = false
-    var destinations: [NotificationForwardingDestination] = []
-}
-
-enum NotificationForwardingStore {
-    static let key = "airsim.notification-forwarding"
-
-    static func load(defaults: UserDefaults = .standard) -> NotificationForwardingConfig {
-        guard let data = defaults.data(forKey: key),
-              let value = try? JSONDecoder().decode(NotificationForwardingConfig.self, from: data) else {
-            return NotificationForwardingConfig()
-        }
-        return value
-    }
-
-    static func save(_ value: NotificationForwardingConfig, defaults: UserDefaults = .standard) {
-        guard let data = try? JSONEncoder().encode(value) else { return }
-        defaults.set(data, forKey: key)
-    }
-}
-
-struct NotificationForwardingView: View {
-    @State private var config = NotificationForwardingStore.load()
-    @State private var editing: NotificationForwardingDestination?
-    @State private var showingAdd = false
-
-    var body: some View {
-        Form {
-            Section(L10n.t("Forward target")) {
-                ForEach(config.destinations) { destination in
-                    Button {
-                        editing = destination
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(destination.name.isEmpty ? destination.channel.title : destination.name)
-                                Text(destination.channel.title + (destination.enabled ? "" : L10n.t(" · Deactivated")))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                        }
-                    }
-                }
-                .onDelete { offsets in
-                    config.destinations.remove(atOffsets: offsets)
-                    save()
-                }
-                Button {
-                    showingAdd = true
-                } label: {
-                    Label(L10n.t("Add forwarding target"), systemImage: "plus.circle")
-                }
-            }
-        }
-        .navigationTitle(L10n.t("Forward target"))
-        .scrollContentBackground(.hidden)
-        .background(PhoneBackdrop())
-        .onChange(of: config) { _ in save() }
-        .sheet(isPresented: $showingAdd) {
-            NotificationForwardingEditor(destination: NotificationForwardingDestination()) { value in
-                config.destinations.append(value)
-                save()
-            }
-        }
-        .sheet(item: $editing) { destination in
-            NotificationForwardingEditor(destination: destination) { value in
-                if let index = config.destinations.firstIndex(where: { $0.id == value.id }) {
-                    config.destinations[index] = value
-                }
-                save()
-            }
-        }
-    }
-
-    private func save() {
-        // Delivered only inside the next encrypted pairing registration; never
-        // upload webhook URLs/tokens to Relay or APNs.
-        NotificationForwardingStore.save(config)
-    }
-}
-
-private struct NotificationForwardingEditor: View {
-    @Environment(\.dismiss) private var dismiss
-    @State var destination: NotificationForwardingDestination
-    @State private var confirmingDiscard = false
-    let onSave: (NotificationForwardingDestination) -> Void
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section(L10n.t("Goals")) {
-                    TextField(L10n.t("Name of note"), text: $destination.name)
-                    Picker(L10n.t("Channel"), selection: $destination.channel) {
-                        ForEach(NotificationForwardingChannel.allCases) { channel in
-                            Text(channel.title).tag(channel)
-                        }
-                    }
-                    Toggle(L10n.t("Enable"), isOn: $destination.enabled)
-                }
-                Section(L10n.t("Connect")) {
-                    TextField(L10n.t("Webhook URL"), text: $destination.webhookURL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    if destination.channel == .bark {
-                        TextField(L10n.t("Bark Device Key (fill in URL without key)"), text: Binding(
-                            get: { destination.deviceKey ?? "" },
-                            set: { destination.deviceKey = $0 }
-                        ))
-                        .textInputAutocapitalization(.never)
-                    }
-                    if destination.channel == .telegram || destination.channel == .qq {
-                        SecureField(L10n.t("Bot Token"), text: $destination.token)
-                            .textInputAutocapitalization(.never)
-                    }
-                    if destination.channel == .telegram || destination.channel == .qq {
-                        TextField(L10n.t("Chat ID / OpenID"), text: $destination.chatID)
-                    }
-                    if destination.channel == .feishu {
-                        SecureField(L10n.t("Signature Secret (optional)"), text: $destination.secret)
-                            .textInputAutocapitalization(.never)
-                    }
-                }
-                if let validation = destination.validationMessage {
-                    Section { Text(validation).font(.footnote).foregroundStyle(.red) }
-                }
-                Section(L10n.t("Incidents")) {
-                    Toggle(L10n.t("Messages"), isOn: $destination.sendSMS)
-                    Toggle(L10n.t("Incoming Call"), isOn: $destination.sendIncomingCall)
-                    Toggle(L10n.t("Missed Call"), isOn: $destination.sendMissedCall)
-                    Toggle(L10n.t("Include text message body"), isOn: $destination.includeBody)
-                    Toggle(L10n.t("Contains the number"), isOn: $destination.includeNumber)
-                }
-                Section {
-                    NavigationLink(L10n.t("Message Template")) {
-                        Form {
-                Section {
-                    TextEditor(text: $destination.template)
-                        .frame(minHeight: 150)
-                        .font(.system(.footnote, design: .monospaced))
-                    Text(L10n.t("Available placeholders: {event} {device} {number} {sender} {content} {time}"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } header: {
-                    Text(L10n.t("SMS / Caller Format"))
-                }
-                Section {
-                    TextEditor(text: Binding(
-                        get: { destination.missedTemplate ?? "{event}\nEquipment:{device}\nNumbers:{number}\nTime:{time}" },
-                        set: { destination.missedTemplate = $0 }
-                    ))
-                        .frame(minHeight: 100)
-                        .font(.system(.footnote, design: .monospaced))
-                } header: {
-                    Text(L10n.t("Unreceived Call Format"))
-                }
-                        }.navigationTitle(L10n.t("Message Template"))
-                    }
-                }
-
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle(L10n.t("Forward target"))
-            .navigationBarTitleDisplayMode(.inline)
-            .interactiveDismissDisabled()
-            .confirmationDialog(L10n.t("Give up this editor?"), isPresented: $confirmingDiscard, titleVisibility: .visible) {
-                Button(L10n.t("Give up editing"), role: .destructive) { dismiss() }
-                Button(L10n.t("Continue to edit"), role: .cancel) {}
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L10n.t("Cancel")) { confirmingDiscard = true }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L10n.t("Save")) {
-                        guard destination.validationMessage == nil else { return }
-                        onSave(destination)
-                        dismiss()
-                    }
-                    .disabled(destination.validationMessage != nil)
-                }
-            }
-        }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
     }
 }
 

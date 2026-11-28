@@ -77,20 +77,15 @@ public final class SMSCommandExecutor {
             if (subscriptionID == SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
                 return AgentCommandDispatcher.Result.failure("Please on Android SIM Select Default SMS in Card Settings SIM");
             }
-            // Arm before every sender path: Shizuku/root may run SmsManager in
-            // another process, but the MIUI confirmation window is handled here.
-            SmsSendConfirmationGate.arm(SENT_TIMEOUT_MS + 15_000L);
             RootSender root = rootSender;
             if (root != null) {
                 String result = root.send(destination, command.message, subscriptionID);
                 if (result != null && result.startsWith("ok:")) {
-                    SmsSendConfirmationGate.disarm();
                     int segments = segments(result);
                     BridgeLog.info("sms_send_root accepted segments=" + segments);
                     return AgentCommandDispatcher.Result.success(segments);
                 }
                 if (!SMSPrivilegedResult.mayFallback(result)) {
-                    SmsSendConfirmationGate.disarm();
                     BridgeLog.info("sms_send_root_unconfirmed no_fallback=true failure_class="
                             + SMSPrivilegedResult.diagnosticClass(result));
                     return AgentCommandDispatcher.Result.failure(SMSPrivilegedResult.failureMessage(result));
@@ -102,13 +97,11 @@ public final class SMSCommandExecutor {
             if (privileged != null) {
                 String result = privileged.send(destination, command.message, subscriptionID);
                 if (result != null && result.startsWith("ok:")) {
-                    SmsSendConfirmationGate.disarm();
                     int segments = segments(result);
                     BridgeLog.info("sms_send_shizuku accepted segments=" + segments);
                     return AgentCommandDispatcher.Result.success(segments);
                 }
                 if (!SMSPrivilegedResult.mayFallback(result)) {
-                    SmsSendConfirmationGate.disarm();
                     BridgeLog.info("sms_send_shizuku_unconfirmed no_fallback=true failure_class="
                             + SMSPrivilegedResult.diagnosticClass(result));
                     return AgentCommandDispatcher.Result.failure(SMSPrivilegedResult.failureMessage(result));
@@ -119,12 +112,10 @@ public final class SMSCommandExecutor {
             BridgeLog.info("sms_send_path=system subscription=" + subscriptionID);
             SmsManager manager = managerForSubscription(context, subscriptionID);
             if (manager == null) {
-                SmsSendConfirmationGate.disarm();
                 return AgentCommandDispatcher.Result.failure("System SMS service not available");
             }
             ArrayList<String> parts = manager.divideMessage(command.message);
             if (parts == null || parts.isEmpty()) {
-                SmsSendConfirmationGate.disarm();
                 return AgentCommandDispatcher.Result.failure("Text message segmentation fails");
             }
 
@@ -172,13 +163,11 @@ public final class SMSCommandExecutor {
                 }
                 SMSConfirmation.Outcome outcome = confirmation.await(SENT_TIMEOUT_MS);
                 if (!outcome.complete()) {
-                    SmsSendConfirmationGate.disarm();
                     BridgeLog.info("sms_send_timeout trace=" + trace + " confirmed="
                             + outcome.confirmedSegments() + " total=" + parts.size());
                     return AgentCommandDispatcher.Result.failure("Wait for the system SMS to send back receipt timeout; please confirm if the SMS is sent, do not try again immediately");
                 }
                 if (!outcome.success()) {
-                    SmsSendConfirmationGate.disarm();
                     int errorCode = outcome.errorCode();
                     BridgeLog.info("sms_send_rejected trace=" + trace + " result=" + errorCode
                             + " result_text=" + SMSResultCode.describe(errorCode));
@@ -187,20 +176,16 @@ public final class SMSCommandExecutor {
                     return AgentCommandDispatcher.Result.failure(
                             "System SMS sending failed (" + SMSResultCode.describe(errorCode) + hint + ")");
                 }
-                SmsSendConfirmationGate.disarm();
                 BridgeLog.info("sms_send_confirmed trace=" + trace + " segments=" + parts.size());
                 return AgentCommandDispatcher.Result.success(parts.size());
             } finally {
-                SmsSendConfirmationGate.disarm();
                 for (PendingIntent intent : sentIntents) intent.cancel();
                 context.unregisterReceiver(receiver);
             }
         } catch (InterruptedException error) {
-            SmsSendConfirmationGate.disarm();
             Thread.currentThread().interrupt();
             return AgentCommandDispatcher.Result.failure("Please check if the text message is sent, do not try again.");
         } catch (RuntimeException error) {
-            SmsSendConfirmationGate.disarm();
             BridgeLog.error("sms_send_failed", error);
             return AgentCommandDispatcher.Result.failure("Android SMS sending failed:" + error.getClass().getSimpleName());
         }

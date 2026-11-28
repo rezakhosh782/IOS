@@ -12,6 +12,7 @@ public final class VoBLECredentialStore {
     }
 
     private static final String PREFIX = "voble.peer.";
+    private static final String PREVIOUS_PREFIX = "voble.peer.prev.";
     private final ProtectedBackend backend;
 
     public VoBLECredentialStore(ProtectedBackend backend) {
@@ -50,8 +51,36 @@ public final class VoBLECredentialStore {
         return true;
     }
 
+    public void savePrevious(String identity, byte[] pairingKey) {
+        if (identity == null || identity.isEmpty() || pairingKey == null || pairingKey.length != 32) {
+            throw new IllegalArgumentException("invalid VoBLE previous credential");
+        }
+        backend.save(PREVIOUS_PREFIX + identity,
+                Base64.getUrlEncoder().withoutPadding().encodeToString(pairingKey));
+    }
+
+    public byte[] loadPrevious(String identity) {
+        String encoded = backend.load(PREVIOUS_PREFIX + identity);
+        if (encoded == null || encoded.isEmpty()) return null;
+        byte[] value = Base64.getUrlDecoder().decode(encoded);
+        if (value.length != 32) {
+            Arrays.fill(value, (byte) 0);
+            return null;
+        }
+        return value;
+    }
+
+    public void clearPrevious(String identity) {
+        if (identity == null || identity.isEmpty()) return;
+        String existing = backend.load(PREVIOUS_PREFIX + identity);
+        if (existing != null && !existing.isEmpty()) {
+            backend.remove(PREVIOUS_PREFIX + identity);
+        }
+    }
+
     public void revoke(String identity) {
         backend.remove(PREFIX + identity);
+        backend.remove(PREVIOUS_PREFIX + identity);
     }
 
     private static final class ReflectiveAndroidPreferences implements ProtectedBackend {

@@ -5,7 +5,7 @@ import org.json.JSONObject;
 
 /**
  * The registration fields the Relay reads (validateRegistration and registerDevice). Nothing else
- * leaves the phone: not the VoWLAN or E2E keys, notification webhooks, or the Android identity.
+ * leaves the phone: not the VoWLAN or E2E keys, or the Android identity.
  */
 final class RelayRegistrationPayload {
     static final String[] FIELDS = {

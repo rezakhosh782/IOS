@@ -169,6 +169,7 @@ public final class VoBLEPairingManager {
                 throw new GeneralSecurityException("pairing confirmation failed");
             }
             credentials.save(value.challenge.androidIdentity, material.pairingKey);
+            credentials.clearPrevious(value.challenge.androidIdentity);
             replay.put(value.challenge.androidIdentity, new VoBLEReplayWindow(30_000L, 256));
             return material;
         } finally {
@@ -223,19 +224,37 @@ public final class VoBLEPairingManager {
                     value.challenge.androidIdentity, value.challenge.androidPublicKey,
                     iphonePublicKey, value.challenge.androidNonce, iphoneNonce);
             byte[] existing = credentials.load(value.challenge.androidIdentity);
-            if (existing == null) throw new GeneralSecurityException("peer is not paired");
+            byte[] previous = credentials.loadPrevious(value.challenge.androidIdentity);
+            if (existing == null && previous == null) throw new GeneralSecurityException("peer is not paired");
+            byte[] matchedKey = null;
             try {
-                byte[] expected = reconnectTag(existing, transcript);
-                if (reconnectTag == null || !MessageDigest.isEqual(expected, reconnectTag)) {
+                if (existing != null) {
+                    byte[] expected = reconnectTag(existing, transcript);
+                    if (reconnectTag != null && MessageDigest.isEqual(expected, reconnectTag)) {
+                        matchedKey = existing.clone();
+                    }
+                }
+                if (matchedKey == null && previous != null) {
+                    byte[] expectedPrev = reconnectTag(previous, transcript);
+                    if (reconnectTag != null && MessageDigest.isEqual(expectedPrev, reconnectTag)) {
+                        matchedKey = previous.clone();
+                    }
+                }
+                if (matchedKey == null) {
                     throw new GeneralSecurityException("reconnect authentication failed");
                 }
+                PairingMaterial material = derivePairing(value.privateKey, iphonePublicKey, transcript);
+                // Keep the key the peer just proved as a backup until the peer proves
+                // possession of the rotated primary key on a control packet.
+                credentials.savePrevious(value.challenge.androidIdentity, matchedKey);
+                credentials.save(value.challenge.androidIdentity, material.pairingKey);
+                replay.put(value.challenge.androidIdentity, new VoBLEReplayWindow(30_000L, 256));
+                return material;
             } finally {
-                Arrays.fill(existing, (byte) 0);
+                if (existing != null) Arrays.fill(existing, (byte) 0);
+                if (previous != null) Arrays.fill(previous, (byte) 0);
+                if (matchedKey != null) Arrays.fill(matchedKey, (byte) 0);
             }
-            PairingMaterial material = derivePairing(value.privateKey, iphonePublicKey, transcript);
-            credentials.save(value.challenge.androidIdentity, material.pairingKey);
-            replay.put(value.challenge.androidIdentity, new VoBLEReplayWindow(30_000L, 256));
-            return material;
         } finally {
             Arrays.fill(value.privateKey, (byte) 0);
         }
@@ -269,7 +288,11 @@ public final class VoBLEPairingManager {
             byte[] expected = authenticationTag(
                     authenticationMessage(nonce, timestampMillis, message), keys.control);
             if (tag == null || !MessageDigest.isEqual(tag, expected)) return false;
-            return window.accept(nonce, timestampMillis, nowMillis);
+            boolean accepted = window.accept(nonce, timestampMillis, nowMillis);
+            if (accepted) {
+                credentials.clearPrevious(identity);
+            }
+            return accepted;
         } finally {
             Arrays.fill(pairingKey, (byte) 0);
         }

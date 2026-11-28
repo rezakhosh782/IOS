@@ -12,11 +12,9 @@ public final class PureLocalUploadEgressTests {
             }
         } : null);
         Method feedback = FeedbackUploader.class.getDeclaredMethod("post", String.class, RelayEgressGate.Generation.class);
-        Method forwarding = NotificationForwarder.class.getDeclaredMethod("post", String.class,
-                String.class, JSONObject.class, String.class, RelayEgressGate.Generation.class);
-        feedback.setAccessible(true); forwarding.setAccessible(true);
-        Method[] methods = {feedback, forwarding};
-        Object[][] inputs = {{"{}", null}, {"https://fixture.invalid", "{}", new JSONObject(), "webhook", null}};
+        feedback.setAccessible(true);
+        Method[] methods = {feedback};
+        Object[][] inputs = {{"{}", null}};
         for (int index = 0; index < methods.length; index++) {
             RelayEgressGate.shared.disableAndDrain(1000);
             int before = StandaloneRelayEgressTests.sends.get();

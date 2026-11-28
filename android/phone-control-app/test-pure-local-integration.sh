@@ -15,7 +15,6 @@ sh "$ROOT/test-pure-local.sh"
 CP="$JSON_JAR:$ANDROID_JAR:$OUT:$BUILT"
 "$TASK_JAVA_HOME/bin/javac" --release 17 -cp "$CP" -d "$OUT" \
   "$ROOT/src/com/itamas/FeedbackUploader.java" \
-  "$ROOT/src/com/itamas/NotificationForwarder.java" \
   "$ROOT/test/com/itamas/PureLocalUploadEgressTests.java"
 "$TASK_JAVA_HOME/bin/java" -ea -cp "$CP" com.itamas.PureLocalUploadEgressTests
 CP="$OUT:$JSON_JAR:$BASE:$BUILT:$ANDROID_JAR"

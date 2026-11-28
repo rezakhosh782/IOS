@@ -5455,33 +5455,6 @@ final class SettingsNavigationPolicyTests: XCTestCase {
 }
 
 
-final class NotificationForwardingFormTests: XCTestCase {
-    func testWebhookAllowsServiceQueryButRejectsBrokenInput() {
-        var target = NotificationForwardingDestination()
-        XCTAssertNotNil(target.validationMessage)
-        target.webhookURL = "https://example.com/robot?key=placeholder"
-        XCTAssertNil(target.validationMessage)
-        target.webhookURL = "file:///tmp/log"
-        XCTAssertNotNil(target.validationMessage)
-        target.enabled = false
-        XCTAssertNil(target.validationMessage)
-    }
-    func testDefaultBarkAndTelegramRequireTheirRoutingFields() {
-        var target = NotificationForwardingDestination()
-        target.channel = .bark
-        XCTAssertNotNil(target.validationMessage)
-        target.deviceKey = "fixture-key"
-        XCTAssertNil(target.validationMessage)
-        target.webhookURL = "http://example.com/push"
-        XCTAssertNotNil(target.validationMessage)
-        target.channel = .telegram; target.webhookURL = ""
-        target.chatID = "fixture-chat"
-        XCTAssertNotNil(target.validationMessage)
-        target.token = "fixture-token"
-        XCTAssertNil(target.validationMessage)
-    }
-}
-
 final class MinimalSMSAndHangupTests: XCTestCase {
     func testMissingOptionalAPIsAreNotRetriedOnEveryPoll() async throws {
         let transport = MissingOptionalAPIBoundary()

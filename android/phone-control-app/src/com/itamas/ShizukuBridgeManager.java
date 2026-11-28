@@ -47,6 +47,9 @@ public final class ShizukuBridgeManager {
     private final AtomicBoolean directStarting = new AtomicBoolean();
     private volatile long lastDirectAutoRecoverAt;
     private volatile long directAutoRecoverBackoffMs = 15_000L;
+    private volatile boolean cachedHotspotKnown;
+    private volatile boolean cachedHotspotEnabled;
+    private volatile long cachedHotspotAt;
     private final java.util.concurrent.ScheduledExecutorService directKeepalive =
             Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "itamas-direct-keepalive");
@@ -947,6 +950,7 @@ public final class ShizukuBridgeManager {
 
     public static String setHotspot(Context context, boolean enabled) throws Exception {
         ShizukuBridgeManager manager = requireManager(context);
+        manager.cachedHotspotKnown = false;
         RootBridgeTransport root = manager.awaitDirectControlBridge();
         BridgeLog.info("network_hotspot_route=" + (manager.channel == PrivilegeChannelPreference.Channel.ROOT ? "root" : "direct_adb"));
         String result;
@@ -956,7 +960,7 @@ public final class ShizukuBridgeManager {
             // DirectBridgeMain (Audio Bridge) is still alive; never tear it down on a command error.
             Thread.sleep(800);
             try {
-                if (isHotspotEnabled(context) == enabled) {
+                if (isHotspotEnabled(context, true) == enabled) {
                     return new org.json.JSONObject().put("enabled", enabled).put("ssid", "").put("password", "").toString();
                 }
             } catch (Exception ignored) { }
@@ -964,7 +968,7 @@ public final class ShizukuBridgeManager {
         } catch (java.io.IOException transportErr) {
             Thread.sleep(800);
             try {
-                if (isHotspotEnabled(context) == enabled) {
+                if (isHotspotEnabled(context, true) == enabled) {
                     return new org.json.JSONObject().put("enabled", enabled).put("ssid", "").put("password", "").toString();
                 }
             } catch (Exception ignored) { }
@@ -982,26 +986,52 @@ public final class ShizukuBridgeManager {
         if (result == null || (!"ok".equals(result) && !result.startsWith("{"))) {
             throw new IllegalStateException("Android hotspot command failed");
         }
+        manager.cachedHotspotEnabled = enabled;
+        manager.cachedHotspotAt = android.os.SystemClock.elapsedRealtime();
+        manager.cachedHotspotKnown = true;
         return result;
     }
 
     public static boolean isHotspotEnabled() throws Exception {
-        return isHotspotEnabled(null);
+        return isHotspotEnabled(null, false);
     }
 
     public static boolean isHotspotEnabled(Context context) throws Exception {
+        return isHotspotEnabled(context, false);
+    }
+
+    private static boolean isHotspotEnabled(Context context, boolean forceFresh) throws Exception {
         ShizukuBridgeManager manager = requireManager(context);
         try {
             android.net.wifi.WifiManager wifi = manager.app.getSystemService(android.net.wifi.WifiManager.class);
             if (wifi != null) {
                 Object state = wifi.getClass().getMethod("getWifiApState").invoke(wifi);
-                if (state instanceof Integer code) return code == 13;
+                if (state instanceof Integer code) {
+                    boolean active = code == 13;
+                    manager.cachedHotspotEnabled = active;
+                    manager.cachedHotspotAt = android.os.SystemClock.elapsedRealtime();
+                    manager.cachedHotspotKnown = true;
+                    return active;
+                }
             }
         } catch (Exception ignored) { }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (!forceFresh && manager.cachedHotspotKnown && now - manager.cachedHotspotAt < 4_000L) {
+            return manager.cachedHotspotEnabled;
+        }
         RootBridgeTransport root = manager.rootTransport;
         if (root != null) {
             String result = root.hotspotStatus();
-            if ("true".equals(result) || "false".equals(result)) return Boolean.parseBoolean(result);
+            if ("true".equals(result) || "false".equals(result)) {
+                boolean active = Boolean.parseBoolean(result);
+                manager.cachedHotspotEnabled = active;
+                manager.cachedHotspotAt = android.os.SystemClock.elapsedRealtime();
+                manager.cachedHotspotKnown = true;
+                return active;
+            }
+        }
+        if (!forceFresh && manager.cachedHotspotKnown) {
+            return manager.cachedHotspotEnabled;
         }
         throw new IllegalStateException("Android hotspot status unavailable");
     }

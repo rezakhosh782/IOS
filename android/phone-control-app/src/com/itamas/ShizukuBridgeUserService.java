@@ -1022,13 +1022,72 @@ public final class ShizukuBridgeUserService extends Binder {
             Context shell = shellContext();
             android.net.wifi.WifiManager wifi = shell.getSystemService(android.net.wifi.WifiManager.class);
             if (wifi != null) {
-                Object state = wifi.getClass().getMethod("getWifiApState").invoke(wifi);
-                if (((Integer) state) == 13) return "true";
+                try {
+                    Object state = wifi.getClass().getMethod("getWifiApState").invoke(wifi);
+                    if (state instanceof Integer code) {
+                        return Boolean.toString(code == 13);
+                    }
+                } catch (Exception ignored) { }
+                try {
+                    Object enabled = wifi.getClass().getMethod("isWifiApEnabled").invoke(wifi);
+                    if (enabled instanceof Boolean flag) {
+                        return Boolean.toString(flag);
+                    }
+                } catch (Exception ignored) { }
+            }
+            android.net.ConnectivityManager cm = shell.getSystemService(android.net.ConnectivityManager.class);
+            if (cm != null) {
+                try {
+                    Object ifaces = cm.getClass().getMethod("getTetheredIfaces").invoke(cm);
+                    if (ifaces instanceof String[] list) {
+                        for (String name : list) {
+                            if (isTetheredWifiInterfaceName(name)) return "true";
+                        }
+                        return "false";
+                    }
+                } catch (Exception ignored) { }
             }
         } catch (Exception ignored) { }
-        String dump = runCommand(new String[]{"dumpsys", "wifi"});
-        boolean active = dump.contains("mRole: ROLE_SOFTAP") && dump.contains("mIfaceIsUp: true");
-        return Boolean.toString(active);
+        return Boolean.toString(hasActiveSoftApInterface());
+    }
+
+    private static boolean isTetheredWifiInterfaceName(String name) {
+        if (name == null || name.isEmpty()) return false;
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        return lower.startsWith("ap")
+                || lower.startsWith("swlan")
+                || lower.startsWith("softap")
+                || lower.startsWith("wifi-ap")
+                || lower.startsWith("wlan");
+    }
+
+    private static boolean isSoftApInterfaceName(String name) {
+        if (name == null || name.isEmpty()) return false;
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        return lower.startsWith("ap")
+                || lower.startsWith("swlan")
+                || lower.startsWith("softap")
+                || lower.startsWith("wifi-ap")
+                || (lower.startsWith("wlan") && !"wlan0".equals(lower));
+    }
+
+    private static boolean hasActiveSoftApInterface() {
+        try {
+            java.util.Enumeration<java.net.NetworkInterface> ifaces = java.net.NetworkInterface.getNetworkInterfaces();
+            while (ifaces != null && ifaces.hasMoreElements()) {
+                java.net.NetworkInterface nif = ifaces.nextElement();
+                if (!nif.isUp() || nif.isLoopback()) continue;
+                if (!isSoftApInterfaceName(nif.getName())) continue;
+                java.util.Enumeration<java.net.InetAddress> addrs = nif.getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    java.net.InetAddress addr = addrs.nextElement();
+                    if (addr instanceof java.net.Inet4Address && !addr.isLoopbackAddress()) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
+        return false;
     }
 
     private String setNetworkMode(int subscription, String mode) throws Exception {

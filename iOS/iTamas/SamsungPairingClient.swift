@@ -186,13 +186,11 @@ enum SamsungPairingRegistrationPolicy {
     static func registration(
         localOnly: Bool,
         vowlanSecret: String,
-        notificationForwarding: NotificationForwardingConfig? = nil,
         cloudRegistration: () -> AgentPushRegistration?
     ) throws -> AgentPushRegistration {
         if localOnly {
             return .local(
-                vowlanSecret: vowlanSecret,
-                notificationForwarding: notificationForwarding
+                vowlanSecret: vowlanSecret
             )
         }
         guard var registration = cloudRegistration(), !registration.localMode else {

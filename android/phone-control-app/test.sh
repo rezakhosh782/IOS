@@ -335,7 +335,6 @@ SMS_OUT="$OUT/sms-compat"
 mkdir -p "$SMS_OUT"
 "$JAVAC" --release 17 -cp "$ANDROID_JAR:$DIAGNOSTICS_OUT:$OUT" -d "$SMS_OUT" \
   "$ROOT"/src/com/itamas/SMSResultCode.java \
-  "$ROOT"/src/com/itamas/SmsSendConfirmationGate.java \
   "$ROOT"/src/com/itamas/SMSCommandExecutor.java \
   "$ROOT"/src/com/itamas/SMSPrivilegedResult.java \
   "$ROOT"/test/com/itamas/FeedbackUploader.java

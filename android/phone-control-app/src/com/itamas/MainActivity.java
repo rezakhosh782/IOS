@@ -3075,24 +3075,11 @@ public final class MainActivity extends Activity {
     }
 
     private View smsAssistCard() {
-        boolean enabled = SmsConfirmationAccessibilityService.isEnabled(this);
         boolean notificationAccess = SmsNotificationListenerService.isEnabled(this);
         LinearLayout card = card(SURFACE, 20);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        card.addView(sectionTitle(AppLocalization.t("SMS Confirmation Assistant")));
-        card.addView(description(AppLocalization.t("Helps confirm SMS sending on Xiaomi phones.")), matchWithTop(4));
-        TextView open = secondaryButton(AppLocalization.t("Accessibility") + " · "
-                + AppLocalization.t(enabled ? "On" : "Off"));
-        open.setTextColor(enabled ? PRIMARY : BLUE);
-        open.setOnClickListener(ignored -> {
-            try {
-                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-            } catch (RuntimeException error) {
-                toast(AppLocalization.t("Unable to turn on auxiliary control settings, please manually search ”Auxiliaries” in System Settings"));
-            }
-        });
-        card.addView(open, matchWithTop(10));
+        card.addView(sectionTitle(AppLocalization.t("SMS")));
         TextView notification = secondaryButton(AppLocalization.t("Notification access") + " · "
                 + AppLocalization.t(notificationAccess ? "On" : "Off"));
         notification.setTextColor(notificationAccess ? PRIMARY : BLUE);
@@ -3103,7 +3090,7 @@ public final class MainActivity extends Activity {
                 toast(AppLocalization.t("Unable to open notification access settings. Search for Notification Access in system settings."));
             }
         });
-        card.addView(notification, matchWithTop(6));
+        card.addView(notification, matchWithTop(10));
         TextView logs = secondaryButton(AppLocalization.t("SMS logs"));
         logs.setOnClickListener(ignored -> {
             activeDebugFilter = "SMS";
