@@ -982,8 +982,8 @@ struct iTamasSettingsView: View {
             DashboardConnectionIconButton(
                 canDisconnect: dashboardCanDisconnect,
                 isConnected: model.dialPadTransportPresentation != nil,
-                accessibilityTitle: dashboardConnectionTitle,
-                action: toggleDashboardConnection
+                accessibilityTitle: dashboardText("Bluetooth Pairing", "جفت‌سازی بلوتوث"),
+                action: { path.append(.bluetoothPair) }
             )
             .padding(16)
         }
@@ -3387,7 +3387,7 @@ private struct DashboardConnectionIconButton: View {
                         Circle().stroke(tint.opacity(0.35), lineWidth: 1.2)
                     )
                     .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
-                Image(systemName: isConnected ? "link.badge.minus" : "link")
+                Image(systemName: isConnected ? "antenna.radiowaves.left.and.right" : "link")
                     .font(.system(size: 19, weight: .bold))
                     .foregroundStyle(tint)
             }

@@ -178,7 +178,7 @@ public final class MainActivity extends Activity {
     private EditText endpoint;
     private EditText token;
     private EditText number;
-    private TextView dialAction;
+    private ImageView dialAction;
     private EditText rangesInput;
     private EditText feedbackDescription;
     private EditText feedbackRemark;
@@ -1686,13 +1686,10 @@ public final class MainActivity extends Activity {
         erase.setOnLongClickListener(v -> { number.setText(""); return true; });
         animateButton(erase);
         dialActions.addView(new View(this), new LinearLayout.LayoutParams(0, dp(56), 1));
-        TextView call = primaryButton("", PRIMARY);
+        ImageView call = new ImageView(this);
+        call.setScaleType(ImageView.ScaleType.CENTER);
         call.setPadding(0, 0, 0, 0);
-        call.setGravity(Gravity.CENTER);
-        android.graphics.drawable.Drawable handset = new ModernCallHandsetDrawable(dp(34));
-        handset.setBounds(0, 0, dp(34), dp(34));
-        call.setCompoundDrawables(null, handset, null, null);
-        call.setCompoundDrawablePadding(0);
+        call.setImageDrawable(new ModernCallHandsetDrawable(dp(34)));
         dialAction = call;
         android.graphics.drawable.GradientDrawable callCircle = new android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
@@ -1700,6 +1697,8 @@ public final class MainActivity extends Activity {
         callCircle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
         call.setBackground(callCircle);
         call.setElevation(dp(6));
+        call.setClickable(true);
+        call.setFocusable(true);
         animateButton(call);
         call.setOnClickListener(ignored -> {
             if (systemCallActive()) endSystemCall();
@@ -1990,10 +1989,11 @@ public final class MainActivity extends Activity {
                 animOrder++;
             }
             TextView copyrightFooter = label(
-                    fa ? "آی تماس * تمامی حقوق این برنامه متعلق به رضا خوش اندام هست"
-                       : "iTamas * All rights reserved by Reza Khoshandam",
+                    "iTamas * All rights reserved by Reza Khoshandam",
                     12, MUTED, Gravity.CENTER);
-            copyrightFooter.setTypeface(uiTypeface(false));
+            copyrightFooter.setTextDirection(View.TEXT_DIRECTION_LTR);
+            copyrightFooter.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+            copyrightFooter.setTypeface(Typeface.DEFAULT);
             copyrightFooter.setPadding(dp(8), dp(14), dp(8), dp(6));
             root.addView(copyrightFooter, matchWithTop(14));
             return scroll(root);
@@ -2583,6 +2583,9 @@ public final class MainActivity extends Activity {
                         // Launch Wireless Debugging pairing directly WITHOUT leaving the wizard.
                         // DirectBridgeMain auto-grants ACCESS_RESTRICTED_SETTINGS and DirectPairingService returns here.
                         try {
+                            ShizukuBridgeManager mgr = ShizukuBridgeManager.get(MainActivity.this);
+                            mgr.pauseDirectChannelForWirelessSettings();
+                            mgr.setPrivilegeChannel(PrivilegeChannelPreference.Channel.ADB);
                             android.content.Intent svc = new android.content.Intent(MainActivity.this, DirectPairingService.class)
                                     .setAction(DirectPairingService.BEGIN);
                             if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc);
@@ -3347,7 +3350,12 @@ public final class MainActivity extends Activity {
     private void renderDialAction() {
         if (currentPage != Page.CALLS || dialAction == null) return;
         boolean active = systemCallActive() || !CallRepository.firstId().isEmpty();
-        dialAction.setBackground(buttonBackground(active ? DANGER : Color.rgb(44, 205, 90), 42));
+        android.graphics.drawable.GradientDrawable dialCircle = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                active ? new int[]{DANGER, Color.rgb(200, 35, 55)}
+                       : new int[]{Color.rgb(52, 211, 102), Color.rgb(22, 163, 74)});
+        dialCircle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        dialAction.setBackground(dialCircle);
         dialAction.animate().rotation(active ? 135f : 0f).setDuration(220).start();
         dialAction.setContentDescription(AppLocalization.t(active ? "End Call" : "Call"));
     }

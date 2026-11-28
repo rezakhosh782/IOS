@@ -92,19 +92,85 @@ struct BridgeDashboardView: View {
     }
 
     private var bridgeCard: some View {
-        VStack(spacing: 15) {
-            HStack(alignment: .center, spacing: 4) {
-                device("BridgeAndroid", androidDeviceName, "", badge: nil, color: .green)
-                bridgeAnimation
-                device("BridgeiPhone", "iPhone", "", badge: nil, color: .blue)
+        let statusTint: Color = online ? .green : (connecting ? .orange : .red)
+        let statusTitle: String = online
+            ? (route.map { dashboardText("Connected · \($0.title)", "متصل · \($0.title)") } ?? dashboardText("Connected", "متصل"))
+            : (connecting
+                ? dashboardText("Connecting…", "در حال اتصال…")
+                : dashboardText("Disconnected", "اتصال برقرار نیست"))
 
+        return VStack(spacing: 12) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(statusTint)
+                    .frame(width: 8, height: 8)
+                Text(statusTitle)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(statusTint)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(statusTint.opacity(0.12), in: Capsule())
+
+            HStack(alignment: .center, spacing: 4) {
+                modernPhoneTile(image: "BridgeAndroid", title: androidDeviceName,
+                                tint: online ? .green : (connecting ? .orange : .secondary), isLeft: true)
+                bridgeAnimation
+                modernPhoneTile(image: "BridgeiPhone", title: iPhoneDisplayName,
+                                tint: online ? .blue : (connecting ? .indigo : .secondary), isLeft: false)
             }
         }
-        .bridgeCard()
-        .overlay(alignment: .top) {
-            Ellipse().fill(bridgeColor.opacity(0.09)).frame(width: 200, height: 50)
-                .blur(radius: 20).allowsHitTesting(false).accessibilityHidden(true)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 14)
+        .padding(.horizontal, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [statusTint.opacity(0.09), .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(statusTint.opacity(0.22), lineWidth: 1)
+                )
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .onTapGesture {
+            if !online { onBluetoothPairing() }
         }
+    }
+
+    private func modernPhoneTile(image: String, title: String, tint: Color, isLeft: Bool) -> some View {
+        VStack(spacing: 6) {
+            ZStack {
+                Circle()
+                    .fill(tint.opacity(online ? 0.14 : (connecting ? 0.12 : 0.08)))
+                    .frame(width: 66, height: 66)
+                Circle()
+                    .stroke(tint.opacity(online ? 0.30 : (connecting ? 0.25 : 0.14)), lineWidth: 1)
+                    .frame(width: 66, height: 66)
+                Image(image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 42, height: 66)
+            }
+            .frame(width: 72, height: 72)
+            .accessibilityHidden(true)
+            Text(title)
+                .font(.caption.bold())
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(minWidth: 82, maxWidth: .infinity)
     }
 
     private var channelStatusBadge: some View {
@@ -213,44 +279,85 @@ struct BridgeDashboardView: View {
     }
 
     private var bridgeAnimation: some View {
-        TimelineView(.periodic(from: .now, by: (reduceMotion || !online) ? 1.0 : 1.0 / 24.0)) { timeline in
-            let progress = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2) / 2
+        let animateNow = !reduceMotion && (online || connecting)
+        let badgeTint: Color = online ? .green : (connecting ? .orange : .red)
+        let badgeIcon: String = online ? "checkmark" : (connecting ? "dot.radiowaves.left.and.right" : "xmark")
+        return TimelineView(.periodic(from: .now, by: animateNow ? 1.0 / 24.0 : 1.0)) { timeline in
+            let progress = reduceMotion ? 0.35 : timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.0) / 2.0
             Canvas { context, size in
-                let mid = size.height / 2
-                for direction in [CGFloat(-1), CGFloat(1)] {
-                    let control = CGPoint(x: size.width / 2, y: mid + direction * 16)
-                    let path = Path { path in
-                        path.move(to: CGPoint(x: 2, y: mid))
-                        path.addQuadCurve(to: CGPoint(x: size.width - 2, y: mid), control: control)
-                    }
-                    context.stroke(path, with: .color(online ? .blue.opacity(0.7) : .secondary.opacity(0.2)),
-                        style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: online ? [5, 5] : [],
-                            dashPhase: direction * CGFloat(progress) * 10))
-                    if online && !reduceMotion {
-                        for particle in 0..<3 {
-                            let phase = (progress + Double(particle) / 3).truncatingRemainder(dividingBy: 1)
-                            let t = CGFloat(direction < 0 ? 1 - phase : phase)
-                            let x = 2 + (size.width - 4) * t
-                            let y = mid + 2 * (1 - t) * t * direction * 16
-                            let color: Color = direction < 0 ? .green : .blue
-                            let halo = CGRect(x: x - 6, y: y - 6, width: 12, height: 12)
-                            let core = CGRect(x: x - 3, y: y - 3, width: 6, height: 6)
-                            context.fill(Path(ellipseIn: halo), with: .color(color.opacity(0.17)))
-                            context.fill(Path(ellipseIn: core), with: .color(color))
+                let midY = size.height / 2
+                let startX: CGFloat = 2
+                let endX = size.width - 2
+                let midX = size.width / 2
+                if online {
+                    for direction in [CGFloat(-1), CGFloat(1)] {
+                        let control = CGPoint(x: midX, y: midY + direction * 18)
+                        let path = Path { p in
+                            p.move(to: CGPoint(x: startX, y: midY))
+                            p.addQuadCurve(to: CGPoint(x: endX, y: midY), control: control)
+                        }
+                        let color: Color = direction < 0 ? .green : .blue
+                        context.stroke(path, with: .color(color.opacity(0.65)),
+                                       style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                        if !reduceMotion {
+                            for particle in 0..<3 {
+                                let phase = (progress + Double(particle) / 3.0).truncatingRemainder(dividingBy: 1.0)
+                                let t = CGFloat(direction < 0 ? phase : 1.0 - phase)
+                                let inv = 1 - t
+                                let x = inv * inv * startX + 2 * inv * t * midX + t * t * endX
+                                let y = inv * inv * midY + 2 * inv * t * (midY + direction * 18) + t * t * midY
+                                context.fill(Path(ellipseIn: CGRect(x: x - 6, y: y - 6, width: 12, height: 12)),
+                                             with: .color(color.opacity(0.22)))
+                                context.fill(Path(ellipseIn: CGRect(x: x - 3, y: y - 3, width: 6, height: 6)),
+                                             with: .color(color))
+                            }
                         }
                     }
+                } else if connecting {
+                    let dots = 7
+                    for i in 0..<dots {
+                        let frac = Double(i) / Double(dots - 1)
+                        let dx = startX + (endX - startX) * CGFloat(frac)
+                        var dist = abs(progress - frac)
+                        if dist > 0.5 { dist = 1.0 - dist }
+                        let glow = max(0.0, 1.0 - dist * 3.5)
+                        let r = CGFloat(2.2 + glow * 2.6)
+                        let color: Color = i % 2 == 0 ? .orange : .blue
+                        context.fill(Path(ellipseIn: CGRect(x: dx - r, y: midY - r, width: r * 2, height: r * 2)),
+                                     with: .color(color.opacity(0.3 + glow * 0.7)))
+                    }
+                } else {
+                    let gap: CGFloat = 17
+                    let leftPath = Path { p in
+                        p.move(to: CGPoint(x: startX, y: midY))
+                        p.addLine(to: CGPoint(x: midX - gap, y: midY))
+                    }
+                    let rightPath = Path { p in
+                        p.move(to: CGPoint(x: midX + gap, y: midY))
+                        p.addLine(to: CGPoint(x: endX, y: midY))
+                    }
+                    let style = StrokeStyle(lineWidth: 2, lineCap: .round, dash: [4, 4])
+                    context.stroke(leftPath, with: .color(.red.opacity(0.5)), style: style)
+                    context.stroke(rightPath, with: .color(.red.opacity(0.5)), style: style)
                 }
             }
             .overlay {
-                Image(systemName: "arrow.left.arrow.right")
-                    .font(.caption.bold())
-                    .foregroundStyle(.white)
-                    .frame(width: 28, height: 28)
-                    .background(online ? Color.teal : Color.gray, in: Circle())
+                ZStack {
+                    Circle()
+                        .fill(badgeTint.opacity(0.20))
+                        .frame(width: 38, height: 38)
+                        .scaleEffect(connecting && !reduceMotion ? (1.0 + CGFloat(sin(progress * .pi * 2)) * 0.14) : 1.0)
+                    Circle()
+                        .fill(badgeTint)
+                        .frame(width: 28, height: 28)
+                    Image(systemName: badgeIcon)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                }
             }
         }
         .drawingGroup()
-        .frame(height: 48)
+        .frame(height: 58)
         .accessibilityHidden(true)
     }
 

@@ -36,7 +36,12 @@ public final class DirectPairingService extends Service {
                     .putBoolean("pairing_in_progress", true).apply();
             ShizukuBridgeManager.get(this).cancelDirectPairing();
             currentSession = java.util.UUID.randomUUID().toString(); busy = false; connecting = false; completed = false;
-            startForeground(ID, notification("Searching for pairing service", true, true));
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(ID, notification("Searching for pairing service", true, true),
+                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(ID, notification("Searching for pairing service", true, true));
+            }
             handler.removeCallbacksAndMessages(null);
             if (discovery != null) discovery.interrupt();
             String session = currentSession;
@@ -64,6 +69,7 @@ public final class DirectPairingService extends Service {
             if (PairingCode.normalize(code == null ? null : code.toString()) == null) {
                 update("Enter the six-digit pairing code", true, true); return START_NOT_STICKY;
             }
+            if (discovery != null) { discovery.interrupt(); discovery = null; }
             busy = true; deadline = SystemClock.elapsedRealtime() + 180000;
             update("Finding this phone and pairing…", false, true);
             ShizukuBridgeManager.get(this).pairDirectCode(code.toString(), message -> {
@@ -89,7 +95,7 @@ public final class DirectPairingService extends Service {
         }
         long now = SystemClock.elapsedRealtime();
         if (now >= deadline) { finish("Paired, but the audio service did not start. Check diagnostics in iTamas."); return; }
-        if (now - lastRetryAt >= 12_000L) {
+        if (now - lastRetryAt >= 12_000L && !bridge.isDirectConnecting()) {
             lastRetryAt = now;
             bridge.reconnectDirect();
         }

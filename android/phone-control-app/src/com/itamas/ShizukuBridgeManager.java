@@ -75,7 +75,6 @@ public final class ShizukuBridgeManager {
         long attempt = pairingGeneration.incrementAndGet();
         directSettingsSuspended = false;
         rootWorker.execute(() -> {
-            String message;
             try {
                 LocalAdbDiscovery.Endpoint endpoint = LocalAdbDiscovery.find(app, true, 25000);
                 if (attempt != pairingGeneration.get()) return;
@@ -83,32 +82,56 @@ public final class ShizukuBridgeManager {
                 if (!directAdb.pair(endpoint.host(), endpoint.port(), code))
                     throw new java.io.IOException("pairing_rejected");
                 if (attempt != pairingGeneration.get()) return;
-                app.getSharedPreferences("direct_adb", 0).edit().putBoolean("paired", true).apply();
-                message = "Paired. Connecting automatically…";
-                // Cancel any prior stuck connect attempt and clear stale handles so auto-connect always runs fresh.
-                privilegeGeneration.incrementAndGet();
-                directStarting.set(false);
+                android.content.SharedPreferences prefs = app.getSharedPreferences("direct_adb", 0);
+                prefs.edit().putBoolean("paired", true).apply();
+                BridgeLog.info("direct_adb_pair_succeeded");
                 mainHandler.post(() -> {
-                    if (attempt != pairingGeneration.get()) return;
-                    if (channel == PrivilegeChannelPreference.Channel.ADB) {
+                    if (attempt == pairingGeneration.get()) result.accept("Paired. Connecting automatically…");
+                });
+                // Immediately connect on this same worker without extra thread hops or stale-port reuse.
+                channel = PrivilegeChannelPreference.Channel.ADB;
+                PrivilegeChannelPreference.set(app, PrivilegeChannelPreference.Channel.ADB);
+                directSettingsSuspended = false;
+                long gen = privilegeGeneration.incrementAndGet();
+                detachRootChannel();
+                disconnectShizuku();
+                directStarting.set(true);
+                RootBridgeTransport freshTransport = null;
+                try {
+                    if (connectDirectAdbWithRetry(gen)) {
+                        freshTransport = RootBridgeTransport.startAdb(app, directAdb);
+                        if (prefs.getBoolean("offline_tcpip_5555", false)) {
+                            try {
+                                if (directAdb.enableTcpip5555IfNeeded()) {
+                                    BridgeLog.info("direct_adb_tcpip_5555_enabled_post_launch");
+                                }
+                            } catch (Exception ignored) { }
+                        }
+                        RootBridgeTransport ready = freshTransport;
                         worker.execute(() -> {
-                            detachRootChannel();
-                            disconnectShizuku();
-                            directStarting.set(false);
-                            startDirectChannel();
+                            try {
+                                if (gen == privilegeGeneration.get()
+                                        && channel == PrivilegeChannelPreference.Channel.ADB) connectRoot(ready);
+                                else ready.close();
+                            } finally { directStarting.set(false); }
                         });
                     } else {
-                        setPrivilegeChannel(PrivilegeChannelPreference.Channel.ADB);
+                        directStarting.set(false);
                     }
-                });
-                BridgeLog.info("direct_adb_pair_succeeded");
+                } catch (Exception connErr) {
+                    if (freshTransport != null) freshTransport.close();
+                    directStarting.set(false);
+                    if (gen == privilegeGeneration.get())
+                        status = "Direct connection unavailable. Open direct setup and check Wireless debugging.";
+                    BridgeLog.info("direct_adb_post_pair_connect_failed type=" + connErr.getClass().getSimpleName()
+                            + " reason=" + BridgeFailure.describe(connErr));
+                }
             } catch (Exception error) {
-                message = "Pairing failed. Keep the pairing-code window open and enter its current code again.";
+                String failMsg = "Pairing failed. Keep the pairing-code window open and enter its current code again.";
                 BridgeLog.info("direct_adb_pair_failed type=" + error.getClass().getSimpleName()
                         + " reason=" + BridgeFailure.describe(error));
+                mainHandler.post(() -> { if (attempt == pairingGeneration.get()) result.accept(failMsg); });
             }
-            String done = message;
-            mainHandler.post(() -> { if (attempt == pairingGeneration.get()) result.accept(done); });
         });
     }
 
@@ -136,9 +159,9 @@ public final class ShizukuBridgeManager {
     private void handoffToDirectChannel() {
         if (directSettingsSuspended || channel != PrivilegeChannelPreference.Channel.ADB) return;
         if (rootTransport != null && bridgeRunning()) return;
+        if (directStarting.get()) return;
         detachRootChannel();
         disconnectShizuku();
-        directStarting.set(false);
         startDirectChannel();
     }
 
@@ -152,13 +175,13 @@ public final class ShizukuBridgeManager {
         if (offlineTcpipEnabled) {
             try {
                 directAdb.disconnect();
-                directAdb.setTimeout(3, java.util.concurrent.TimeUnit.SECONDS);
+                directAdb.setTimeout(1, java.util.concurrent.TimeUnit.SECONDS);
                 if (directAdb.connect("127.0.0.1", 5555)) {
                     BridgeLog.info("direct_adb_connect_succeeded via=tcpip_5555");
                     return true;
                 }
             } catch (Exception ignored) {
-                // Fall through to wireless debugging mDNS discovery.
+                // Port 5555 not open yet; proceed directly to wireless debugging discovery.
             } finally {
                 directAdb.setTimeout(15, java.util.concurrent.TimeUnit.SECONDS);
             }
@@ -184,21 +207,24 @@ public final class ShizukuBridgeManager {
                 try {
                     directAdb.disconnect();
                     directAdb.setTimeout(3, java.util.concurrent.TimeUnit.SECONDS);
-                    if (directAdb.connect(endpoint.host(), endpoint.port())) {
+                    boolean connected = false;
+                    if (!"127.0.0.1".equals(endpoint.host())) {
+                        try {
+                            connected = directAdb.connect("127.0.0.1", endpoint.port());
+                        } catch (io.github.muntashirakon.adb.AdbPairingRequiredException pairingErr) {
+                            throw pairingErr;
+                        } catch (Exception ignoredLoopback) {
+                            try { directAdb.disconnect(); } catch (Exception ignored) { }
+                        }
+                    }
+                    if (!connected) {
+                        connected = directAdb.connect(endpoint.host(), endpoint.port());
+                    }
+                    if (connected) {
                         if (directAdb.enableUsbDebuggingIfNeeded()) {
                             BridgeLog.info("direct_adb_usb_debugging_enabled reconnecting=true");
                             directAdb.disconnect();
                             Thread.sleep(600);
-                            continue;
-                        }
-                        if (offlineTcpipEnabled && directAdb.enableTcpip5555IfNeeded()) {
-                            BridgeLog.info("direct_adb_tcpip_5555_enabled reconnecting=true");
-                            directAdb.disconnect();
-                            Thread.sleep(600);
-                            if (directAdb.connect("127.0.0.1", 5555)) {
-                                BridgeLog.info("direct_adb_connect_succeeded via=tcpip_5555_after_enable");
-                                return true;
-                            }
                             continue;
                         }
                         BridgeLog.info("direct_adb_connect_succeeded attempts=" + attempts);
@@ -255,6 +281,13 @@ public final class ShizukuBridgeManager {
                     if (directAdb == null) directAdb = new DirectAdbConnection(app);
                     if (!connectDirectAdbWithRetry(generation)) return;
                     transport = RootBridgeTransport.startAdb(app, directAdb);
+                    if (prefs.getBoolean("offline_tcpip_5555", false)) {
+                        try {
+                            if (directAdb.enableTcpip5555IfNeeded()) {
+                                BridgeLog.info("direct_adb_tcpip_5555_enabled_post_launch");
+                            }
+                        } catch (Exception ignored) { }
+                    }
                 }
                 RootBridgeTransport ready = transport;
                 worker.execute(() -> {
@@ -1279,6 +1312,7 @@ public final class ShizukuBridgeManager {
         return status;
     }
 
+    boolean isDirectConnecting() { return directStarting.get(); }
     boolean privilegeConnected() { return coordinator.connected(); }
     String activePrivilegeLabel() { return rootTransport != null ? (channel == PrivilegeChannelPreference.Channel.ADB ? "Direct ADB" : "Root") : privilegedClient != null ? "Shizuku" : "Permission channel"; }
 
