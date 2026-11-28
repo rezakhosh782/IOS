@@ -78,8 +78,6 @@ struct VoBLEPairingView: View {
                                     model.vobleHub.radio.presentAccessorySetupPicker { error in
                                         if let error {
                                             qrMessage = error.localizedDescription
-                                        } else if let peer = visiblePeers.first {
-                                            model.vobleHub.connect(peer, qr: scannedQR)
                                         }
                                     }
                                 }
@@ -106,8 +104,6 @@ struct VoBLEPairingView: View {
                                     model.vobleHub.radio.presentAccessorySetupPicker { error in
                                         if let error {
                                             qrMessage = error.localizedDescription
-                                        } else if let peer = visiblePeers.first {
-                                            model.vobleHub.connect(peer, qr: scannedQR)
                                         }
                                     }
                                 }
@@ -206,6 +202,50 @@ struct VoBLEPairingView: View {
                         }
                     }
                     .padding(.vertical, 6)
+                }
+            }
+
+            if !visiblePeers.isEmpty && model.vobleHub.pairingState != .ready && model.voble.pendingSAS == nil {
+                Section(dashboardText("Nearby Android Devices", "دستگاه‌های اندروید نزدیک")) {
+                    ForEach(visiblePeers) { peer in
+                        Button {
+                            if let scannedQR, scannedQR.expires <= Date().timeIntervalSince1970 {
+                                qrMessage = QRScanError.invalid.localizedDescription
+                            } else {
+                                model.vobleHub.connect(peer, qr: scannedQR)
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                ZStack {
+                                    Circle()
+                                        .fill(Color.blue.opacity(0.12))
+                                        .frame(width: 36, height: 36)
+                                    Image(systemName: "smartphone")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.blue)
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(peer.name)
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Text(dashboardText("Tap to pair & connect", "برای جفت‌سازی و اتصال لمس کنید"))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 8)
+                                Text("\(peer.signal) dBm")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .environment(\.layoutDirection, .leftToRight)
+                                Image(systemName: "chevron.forward")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .disabled(model.callLifecycleSnapshot.state.representsCall || pairingInProgress)
+                    }
                 }
             }
 

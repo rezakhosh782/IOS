@@ -106,10 +106,9 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
             session.central.start()
             if self.radio.poweredOn {
                 if let peer = self.radio.discoveredPeers.first(where: { $0.id == id }) {
-                    self.connect(peer)
+                    session.central.connect(peer)
                 } else {
                     self.radio.rescan()
-                    self.attemptReconnect(id)
                 }
             }
         }
@@ -372,10 +371,14 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
               sessions[peer.id]?.central.state != .ready, handshake != peer.id else { return }
         if !known {
             // If the user just authorized this peripheral via AccessorySetupKit,
-            // connect immediately to begin the 6-digit pairing handshake without
-            // needing a separate "Nearby Android Devices" tap.
+            // connect directly via session.central (never via self.connect, which
+            // calls start() -> discover() recursively).
             if authorizedAccessoryIDs.contains(peer.id) {
-                connect(peer)
+                authorizedAccessoryIDs.remove(peer.id)
+                let session = prepare(peripheralID: peer.id)
+                selectedPeripheralID = peer.id
+                session.central.start()
+                session.central.connect(peer)
                 return
             }
             // Names/RSSI are discovery hints, never identities. Probe at most 3
