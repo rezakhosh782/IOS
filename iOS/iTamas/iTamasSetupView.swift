@@ -619,6 +619,7 @@ struct iTamasSettingsView: View {
     @AppStorage(BackgroundStandbyPreference.key) private var backgroundStandbyEnabled = false
     @AppStorage(LiveActivityVisibilityPreference.key) private var liveActivityEnabled = true
     @AppStorage(SMSVerificationCodeClipboard.enabledKey) private var autoCopySMSCode = true
+    @AppStorage(UnknownSendersPreference.filterKey) private var filterUnknownSenders = false
     @AppStorage(IPhoneSMSNotificationSound.preferenceKey, store: IPhoneSMSNotificationSound.sharedDefaults)
     private var smsNotificationSound = IPhoneSMSNotificationSound.defaultValue
     @AppStorage(FeedbackUploader.descriptionKey) private var feedbackDescription = ""
@@ -753,6 +754,9 @@ struct iTamasSettingsView: View {
             }
         }
             .id(settings.language.rawValue)
+            .onChange(of: settings.language) { _ in
+                Task { await model.refreshLiveActivityForLanguageChange() }
+            }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
             .background(PhoneBackdrop())
@@ -779,7 +783,7 @@ struct iTamasSettingsView: View {
     }
 
     private var settingsLogoItem: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItem(placement: .topBarLeading) {
             Image(colorScheme == .dark ? "iTamasHeaderLogoOnLight" : "iTamasHeaderLogoOnDark")
                 .resizable()
                 .scaledToFit()
@@ -818,11 +822,11 @@ struct iTamasSettingsView: View {
                         androidDataSimRow(agentID: agent.id)
                     }
                 }
-                bridgeSettingsGroup("Call Setting", "تنظیمات تماس") {
+                bridgeSettingsGroup("Call", "تماس") {
                     bridgeSettingsSIMRow(sms: false)
                     Divider().padding(.leading, 42)
                     Toggle(isOn: $carrierRingbackEnabled) {
-                        bridgeSettingsRow(L10n.t("Voice before operator switch-on"), "speaker.wave.2", .green) { EmptyView() }
+                        bridgeSettingsRow(dashboardText("Early Ringback", "صدای بوق پیش از وصل"), "speaker.wave.2", .green) { EmptyView() }
                     }
                     .disabled(updateCallBusy)
                     Divider().padding(.leading, 42)
@@ -838,22 +842,63 @@ struct iTamasSettingsView: View {
                         "phone.arrow.down.left", .green)
                 }
 
-                bridgeSettingsGroup("SMS and Notification Setting", "تنظیمات پیامک و اعلان‌ها") {
+                bridgeSettingsGroup("SMS", "پیامک") {
                     bridgeSettingsSIMRow(sms: true)
                     Divider().padding(.leading, 42)
-                    Toggle(isOn: Binding(get: { !pureLocalEnabled && cloudSignalingEnabled }, set: {
-                        cloudSignalingEnabled = $0
-                        model.setCloudSignalingEnabled($0)
-                    })) {
-                        bridgeSettingsRow(dashboardText("Cloud push notifications", "اعلان‌های ابری تماس و پیامک"),
-                            "message.fill", .blue) { EmptyView() }
+                    NavigationLink {
+                        UnknownSendersSettingsView()
+                    } label: {
+                        bridgeSettingsRow(dashboardText("Unknown Senders", "فرستندگان ناشناس"),
+                            "person.crop.circle.badge.questionmark", .indigo) {
+                            HStack(spacing: 6) {
+                                Text(filterUnknownSenders
+                                    ? dashboardText("On", "فعال")
+                                    : dashboardText("Off", "غیرفعال"))
+                                    .font(.caption.bold())
+                                    .foregroundStyle(filterUnknownSenders ? .blue : .secondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background((filterUnknownSenders ? Color.blue : Color.secondary).opacity(0.09), in: Capsule())
+                                Image(systemName: "chevron.forward")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
                     }
-                    .disabled(pureLocalEnabled || pureLocalBusy)
+                    .buttonStyle(.plain)
                     Divider().padding(.leading, 42)
                     Toggle(isOn: $autoCopySMSCode) {
-                        bridgeSettingsRow(dashboardText("Copy verification codes automatically", "کپی خودکار کد تأیید"),
+                        bridgeSettingsRow(dashboardText("Auto-Copy OTP", "کپی خودکار کد تأیید"),
                             "key.fill", .purple) { EmptyView() }
                     }
+                    Divider().padding(.leading, 42)
+                    bridgeSettingsLink(.importSMSHistory,
+                        dashboardText("Import Android SMS History", "انتقال تاریخچهٔ پیامک اندروید"),
+                        "message.fill", .blue)
+                }
+
+                bridgeSettingsGroup("Notification", "اعلان‌ها") {
+                    NavigationLink {
+                        SMSNotificationSoundPickerView(selectedSound: $smsNotificationSound)
+                    } label: {
+                        let currentOpt = IPhoneSMSNotificationSound.option(for: smsNotificationSound)
+                        bridgeSettingsRow(dashboardText("Notification Sound", "صدای اعلان"),
+                            "bell.badge.fill", .orange) {
+                            HStack(spacing: 6) {
+                                Text(dashboardText(currentOpt.englishTitle, currentOpt.persianTitle))
+                                    .font(.caption.bold())
+                                    .foregroundStyle(.blue)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(Color.blue.opacity(0.09), in: Capsule())
+                                Image(systemName: "chevron.forward")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("settings.smsNotificationSound")
                     Divider().padding(.leading, 42)
                     Toggle(isOn: $forwardingConfig.enabled) {
                         bridgeSettingsRow(L10n.t("Enable notification forwarding"), "bell.badge", .orange) { EmptyView() }
@@ -873,31 +918,9 @@ struct iTamasSettingsView: View {
                     .disabled(localCheckRunning || updateCallBusy)
                     Divider().padding(.leading, 42)
                     NavigationLink {
-                        SMSNotificationSoundPickerView(selectedSound: $smsNotificationSound)
-                    } label: {
-                        let currentOpt = IPhoneSMSNotificationSound.option(for: smsNotificationSound)
-                        bridgeSettingsRow(dashboardText("SMS notification sound", "صدای اعلان پیامک"),
-                            "bell.badge.fill", .orange) {
-                            HStack(spacing: 6) {
-                                Text(dashboardText(currentOpt.englishTitle, currentOpt.persianTitle))
-                                    .font(.caption.bold())
-                                    .foregroundStyle(.blue)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 5)
-                                    .background(Color.blue.opacity(0.09), in: Capsule())
-                                Image(systemName: "chevron.forward")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("settings.smsNotificationSound")
-                    Divider().padding(.leading, 42)
-                    NavigationLink {
                         AlertsAndShortcutsView().environmentObject(model)
                     } label: {
-                        bridgeSettingsRow(dashboardText("Alerts & Shortcuts", "خبرها و میان‌برها"),
+                        bridgeSettingsRow(dashboardText("Alert", "هشدارها"),
                             "bell.and.waves.left.and.right.fill", .indigo) {
                             Image(systemName: "chevron.forward")
                                 .font(.caption.weight(.semibold))
@@ -905,10 +928,6 @@ struct iTamasSettingsView: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    Divider().padding(.leading, 42)
-                    bridgeSettingsLink(.importSMSHistory,
-                        dashboardText("Import Android SMS History", "انتقال تاریخچهٔ پیامک اندروید"),
-                        "message.fill", .blue)
                 }
 
                 bridgeSettingsGroup("Live Activity", "فعالیت زنده") {
@@ -3266,7 +3285,7 @@ private struct AlertsAndShortcutsView: View {
                 }
             }
         }
-        .navigationTitle(dashboardText("Alerts & Shortcuts", "خبرها و میان‌برها"))
+        .navigationTitle(dashboardText("Alert", "هشدارها"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             if leftBehindEnabled || lowBatteryEnabled {
@@ -3295,5 +3314,50 @@ private struct AlertsAndShortcutsView: View {
         let request = UNNotificationRequest(identifier: "itamas.alert.test", content: content, trigger: trigger)
         UNUserNotificationCenter.current().add(request)
         testSent = true
+    }
+}
+
+
+private struct UnknownSendersSettingsView: View {
+    @AppStorage(UnknownSendersPreference.filterKey) private var filterEnabled = false
+    @AppStorage(UnknownSendersPreference.silenceNotificationsKey) private var silenceNotifications = false
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(isOn: $filterEnabled) {
+                    Label(
+                        dashboardText("Filter Unknown Senders", "فیلتر فرستندگان ناشناس"),
+                        systemImage: "line.3.horizontal.decrease.circle"
+                    )
+                }
+            } footer: {
+                Text(dashboardText(
+                    "Sort messages from people who are not in your Contacts into a separate Unknown Senders list in Messages.",
+                    "پیامک‌های افرادی که در مخاطبین شما ذخیره نشده‌اند را در بخش جداگانهٔ فرستندگان ناشناس در پیام‌ها دسته‌بندی می‌کند."
+                ))
+            }
+
+            if filterEnabled {
+                Section {
+                    Toggle(isOn: $silenceNotifications) {
+                        Label(
+                            dashboardText("Silence Notifications", "بی‌صدا کردن اعلان‌ها"),
+                            systemImage: "bell.slash"
+                        )
+                    }
+                } footer: {
+                    Text(dashboardText(
+                        "Turn off notification alerts for incoming messages from unknown senders. Messages will still appear in the Unknown Senders list.",
+                        "اعلان پیامک‌های ورودی از شماره‌های ناشناس را خاموش می‌کند. پیام‌ها همچنان در لیست فرستندگان ناشناس ذخیره می‌شوند."
+                    ))
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(PhoneBackdrop())
+        .navigationTitle(dashboardText("Unknown Senders", "فرستندگان ناشناس"))
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

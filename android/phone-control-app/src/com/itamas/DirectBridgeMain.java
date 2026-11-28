@@ -34,7 +34,7 @@ public final class DirectBridgeMain {
             service = new ShizukuBridgeUserService(RootBridgeMain.appContext(args[0]));
             ShizukuBridgeUserService active = service;
             Thread serverThread = new Thread(() -> {
-            try (ServerSocket server = new ServerSocket(Integer.parseInt(args[1]), 4, InetAddress.getLoopbackAddress())) {
+            try (ServerSocket server = new ServerSocket(Integer.parseInt(args[1]), 8, InetAddress.getByAddress(new byte[]{127, 0, 0, 1}))) {
                 if (ownerProc != null) {
                     Thread lifetime = new Thread(() -> {
                         // ADB closes when Wi-Fi is disabled; the authenticated localhost

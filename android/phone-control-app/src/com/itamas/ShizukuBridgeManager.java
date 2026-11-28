@@ -491,6 +491,16 @@ public final class ShizukuBridgeManager {
         startRootChannel();
     }
 
+    private void detachRootChannel() {
+        RootBridgeTransport old;
+        synchronized (this) {
+            old = rootTransport;
+            rootTransport = null;
+            if (privilegedClient == null) coordinator.disconnect();
+        }
+        if (old != null) old.detach();
+    }
+
     private void stopRootChannel() {
         RootBridgeTransport old;
         synchronized (this) {
@@ -498,7 +508,10 @@ public final class ShizukuBridgeManager {
             rootTransport = null;
             if (privilegedClient == null) coordinator.disconnect();
         }
-        if (old != null) old.close();
+        if (old != null) {
+            if (channel == PrivilegeChannelPreference.Channel.ADB) old.detach();
+            else old.close();
+        }
     }
 
     private void disconnectShizuku() {
@@ -646,6 +659,35 @@ public final class ShizukuBridgeManager {
         RootBridgeTransport root = manager.awaitDirectControlBridge();
         if ("ok".equals(root.setMobileData(enabled))) return;
         throw new IllegalStateException("Android mobile data command failed");
+    }
+
+    /** Ensure localhost DirectBridgeMain and its PCM listener (port 17580) are alive before a call. */
+    public static boolean ensureAudioBridgeReady(Context context) {
+        ShizukuBridgeManager manager = instance;
+        if (manager == null) return false;
+        RootBridgeTransport active = manager.rootTransport;
+        if (active == null && manager.channel == PrivilegeChannelPreference.Channel.ADB) {
+            active = RootBridgeTransport.reconnectExisting(context);
+            if (active != null) {
+                manager.connectRoot(active);
+            }
+        }
+        if (active != null) {
+            try {
+                active.startBridge();
+                return true;
+            } catch (Exception ignored) {
+                if (manager.channel == PrivilegeChannelPreference.Channel.ADB) {
+                    RootBridgeTransport retry = RootBridgeTransport.reconnectExisting(context);
+                    if (retry != null) {
+                        manager.detachRootChannel();
+                        manager.connectRoot(retry);
+                        try { retry.startBridge(); return true; } catch (Exception ignored2) { }
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     public static boolean isMobileDataEnabled(Context context) {
@@ -1226,7 +1268,15 @@ public final class ShizukuBridgeManager {
                         try { current.status(); localAlive = true; } catch (Exception ignored) { }
                     }
                     if (!localAlive) {
-                        stopRootChannel();
+                        RootBridgeTransport reattached = RootBridgeTransport.reconnectExisting(app);
+                        if (reattached != null) {
+                            detachRootChannel();
+                            connectRoot(reattached);
+                            localAlive = true;
+                        }
+                    }
+                    if (!localAlive) {
+                        detachRootChannel();
                         status = "Direct connection unavailable. Open direct setup and check Wireless debugging.";
                     }
                 }

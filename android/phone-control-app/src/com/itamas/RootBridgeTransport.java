@@ -50,14 +50,17 @@ final class RootBridgeTransport implements PrivilegedBridgeCoordinator.Transport
         int port = prefs.getInt("bridge_port", -1);
         String token = prefs.getString("bridge_token", "");
         if (port <= 0 || token == null || !token.matches("[0-9a-f]{48}")) return null;
-        RootBridgeTransport transport = new RootBridgeTransport(null, port, token, null);
-        try {
-            transport.status();
-            BridgeLog.info("direct_adb_reattached_localhost port=" + port);
-            return transport;
-        } catch (Exception ignored) {
-            return null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            RootBridgeTransport transport = new RootBridgeTransport(null, port, token, null);
+            try {
+                transport.status();
+                BridgeLog.info("direct_adb_reattached_localhost port=" + port);
+                return transport;
+            } catch (Exception ignored) {
+                try { Thread.sleep(150); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
+            }
         }
+        return null;
     }
 
     static RootBridgeTransport startAdb(Context context, DirectAdbConnection adb) throws Exception {
@@ -70,9 +73,9 @@ final class RootBridgeTransport implements PrivilegedBridgeCoordinator.Transport
         // helper. The helper still watches our PID and accepts authenticated
         // localhost requests; close() explicitly asks it to shut down.
         String command = "shell:exec 3<&0; CLASSPATH='" + shellEscape(context.getApplicationInfo().sourceDir)
-                + "' /system/bin/toybox setsid /system/bin/app_process /system/bin com.itamas.DirectBridgeMain '"
+                + "' /system/bin/toybox nohup /system/bin/toybox setsid /system/bin/app_process /system/bin com.itamas.DirectBridgeMain '"
                 + shellEscape(context.getPackageName()) + "' " + port + " 0"
-                + " <&3 3<&- >'" + remoteLog + "' 2>&1 & exec 3<&-; wait";
+                + " <&3 3<&- >'" + remoteLog + "' 2>&1 & exec 3<&-";
         io.github.muntashirakon.adb.AdbStream stream = adb.openStream(command);
         RootBridgeTransport transport = new RootBridgeTransport(null, port, token, lease);
         transport.adbStream = stream;
@@ -265,7 +268,7 @@ final class RootBridgeTransport implements PrivilegedBridgeCoordinator.Transport
         if (closed) throw new IOException("root transport closed");
         JSONObject request = new JSONObject(args.toString()).put("op", op).put("token", token);
         try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 1_500);
+            socket.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), port), 1_500);
             socket.setSoTimeout(("hotspot_set".equals(op) || "apn".equals(op)) ? 25_000 : 12_000);
             BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(
                     socket.getOutputStream(), StandardCharsets.UTF_8));
@@ -283,6 +286,14 @@ final class RootBridgeTransport implements PrivilegedBridgeCoordinator.Transport
         }
     }
 
+    /** Disconnect local handle without killing the persistent DirectBridgeMain daemon. */
+    synchronized void detach() {
+        if (closed) return;
+        closed = true;
+        if (ownerFile != null) ownerFile.delete();
+        if (adbStream != null) try { adbStream.close(); } catch (IOException ignored) {}
+    }
+
     synchronized void close() {
         if (closed) return;
         try {
@@ -292,7 +303,7 @@ final class RootBridgeTransport implements PrivilegedBridgeCoordinator.Transport
         } catch (Exception ignored) {
             // The helper also watches the removed lease file and app process identity.
         } finally {
-            ownerFile.delete();
+            if (ownerFile != null) ownerFile.delete();
             closed = true;
             if (process != null) process.destroy();
             if (adbStream != null) try { adbStream.close(); } catch (IOException ignored) {}

@@ -65,6 +65,7 @@ struct iTamasCallActivityAttributes: ActivityAttributes {
         let latestSMSSnippet: String?
         let missedCallNames: [String]?
         let lastEvent: BridgeEvent?
+        let languageCode: String?
 
         enum BridgeEvent: String, Codable, Hashable {
             case sms
@@ -130,7 +131,8 @@ struct iTamasCallActivityAttributes: ActivityAttributes {
             latestSMSName: String? = nil,
             latestSMSSnippet: String? = nil,
             missedCallNames: [String]? = nil,
-            lastEvent: BridgeEvent? = nil
+            lastEvent: BridgeEvent? = nil,
+            languageCode: String? = nil
         ) {
             self.cellLevels = cellLevels
             self.cellularSIMs = cellularSIMs
@@ -163,6 +165,7 @@ struct iTamasCallActivityAttributes: ActivityAttributes {
             self.latestSMSSnippet = latestSMSSnippet
             self.missedCallNames = missedCallNames
             self.lastEvent = lastEvent
+            self.languageCode = languageCode
         }
 
         enum Phase: String, Codable, Hashable {

@@ -52,7 +52,11 @@ struct VoBLEPairingView: View {
                                 qrMessage = ""
                                 model.resumeBridgeConnection(.bluetooth)
                                 model.vobleHub.start()
-                                model.vobleHub.radio.rescan()
+                                if let peer = visiblePeers.first {
+                                    model.vobleHub.connect(peer, qr: scannedQR)
+                                } else {
+                                    model.vobleHub.radio.rescan()
+                                }
                             } label: {
                                 HStack(spacing: 8) {
                                     Spacer(minLength: 0)
@@ -127,6 +131,28 @@ struct VoBLEPairingView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
+            }
+
+            if model.vobleHub.pairingState != .ready && model.voble.pendingSAS == nil {
+                Section(dashboardText("How to Connect", "مسیر اتصال")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(dashboardText(
+                            "1. Tap Pair Android Device (or Reconnect Gateway)",
+                            "۱. روی جفت‌سازی دستگاه اندروید (یا اتصال مجدد) بزنید"
+                        ), systemImage: "1.circle.fill")
+                        Label(dashboardText(
+                            "2. Tap your Android phone in Nearby Android Devices below",
+                            "۲. گوشی اندروید را در لیست دستگاه‌های نزدیک پایین لمس کنید"
+                        ), systemImage: "2.circle.fill")
+                        Label(dashboardText(
+                            "3. Enter the 6-digit security code shown on Android",
+                            "۳. کد امنیتی ۶ رقمی نمایش‌داده‌شده در اندروید را وارد کنید"
+                        ), systemImage: "3.circle.fill")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
+                }
             }
 
             if let sas = model.voble.pendingSAS {

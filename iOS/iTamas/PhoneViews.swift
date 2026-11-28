@@ -1452,8 +1452,33 @@ private struct RecentCallDetailsView: View {
 
 // MARK: - text message
 
+enum SMSConversationFilter: String, CaseIterable, Identifiable {
+    case all
+    case known
+    case unknown
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return dashboardText("All", "همه")
+        case .known: return dashboardText("Known", "مخاطبین")
+        case .unknown: return dashboardText("Unknown", "ناشناس")
+        }
+    }
+
+    var menuTitle: String {
+        switch self {
+        case .all: return dashboardText("All Messages", "همه پیام‌ها")
+        case .known: return dashboardText("Known Senders", "فرستندگان آشنا")
+        case .unknown: return dashboardText("Unknown Senders", "فرستندگان ناشناس")
+        }
+    }
+}
+
 struct SMSConversationListState {
     var searchText = ""
+    var activeFilter: SMSConversationFilter = .all
     var showingComposer = false
     var showingClearConfirmation = false
     var editMode: EditMode = .inactive
@@ -1539,8 +1564,22 @@ struct SMSConversationListToolbar: ToolbarContent {
             state.pendingDeletion = Set(model.messages.map(\.id))
             state.showingClearConfirmation = true
         })
-        let menu = UIMenu(children: [UIMenu(options: .displayInline, children: [toggle, refresh, markRead]),
-                                    UIMenu(options: .displayInline, children: management)])
+        var menuChildren: [UIMenuElement] = []
+        if UnknownSendersPreference.isFilterEnabled() {
+            let filterActions = SMSConversationFilter.allCases.map { filter in
+                UIAction(
+                    title: filter.menuTitle,
+                    image: UIImage(systemName: filter == .all ? "tray.2" : (filter == .known ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.questionmark")),
+                    state: state.activeFilter == filter ? .on : .off
+                ) { _ in
+                    state.activeFilter = filter
+                }
+            }
+            menuChildren.append(UIMenu(options: .displayInline, children: filterActions))
+        }
+        menuChildren.append(UIMenu(options: .displayInline, children: [toggle, refresh, markRead]))
+        menuChildren.append(UIMenu(options: .displayInline, children: management))
+        let menu = UIMenu(children: menuChildren)
         menu.preferredElementSize = .small
         return menu
     }
@@ -1570,6 +1609,7 @@ struct MessagesView: View {
     @EnvironmentObject private var contacts: ContactStore
     @Binding var pendingRecipient: String?
     @Binding var state: SMSConversationListState
+    @AppStorage(UnknownSendersPreference.filterKey) private var filterUnknownSenders = false
     let openConversation: (String) -> Void
 
     private var conversations: [(sender: String, messages: [SMSMessage])] {
@@ -1579,7 +1619,15 @@ struct MessagesView: View {
                 return (sender: ordered.last?.sender ?? key, messages: ordered)
             }
             .filter { sender, messages in
-                PhoneContentSearch.smsMatches(sender: sender, contactName: contacts.contact(for: sender)?.name,
+                let matchedContact = contacts.contact(for: sender)
+                if filterUnknownSenders {
+                    switch state.activeFilter {
+                    case .all: break
+                    case .known: if matchedContact == nil { return false }
+                    case .unknown: if matchedContact != nil { return false }
+                    }
+                }
+                return PhoneContentSearch.smsMatches(sender: sender, contactName: matchedContact?.name,
                     messages: messages, query: state.searchText)
             }
             .sorted {
@@ -1604,6 +1652,17 @@ struct MessagesView: View {
         Group {
             // Outside explicit deletion mode, row taps belong to navigation, not selection.
             List(selection: state.editMode.isEditing ? $state.selectedConversations : nil) {
+                if filterUnknownSenders && !state.editMode.isEditing {
+                    Picker("", selection: $state.activeFilter) {
+                        ForEach(SMSConversationFilter.allCases) { filter in
+                            Text(filter.title).tag(filter)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
                 if conversations.isEmpty {
                     EmptyStateView(title: state.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? L10n.t("No Messages") : L10n.t("No matching text message found"), systemImage: "message")
@@ -1673,7 +1732,9 @@ struct MessagesView: View {
                             Button {
                                 withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
                                     if unread { model.markMessagesRead(conversation.messages) }
-                                    else { model.markMessagesUnread(conversation.messages) }
+                                    else if let latest = conversation.messages.last(where: { !$0.isOutgoing }) {
+                                        model.markMessagesUnread([latest])
+                                    }
                                 }
                             } label: { Label(L10n.t(unread ? "Mark as Read" : "Mark as Unread"), systemImage: "message.badge.filled.fill") }
                             .tint(.blue)
@@ -1781,7 +1842,9 @@ struct MessagesView: View {
         Button {
             withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
                 if hasUnread { model.markMessagesRead(conversation.messages) }
-                else { model.markMessagesUnread(conversation.messages) }
+                else if let latest = conversation.messages.last(where: { !$0.isOutgoing }) {
+                    model.markMessagesUnread([latest])
+                }
             }
         } label: {
             Label(

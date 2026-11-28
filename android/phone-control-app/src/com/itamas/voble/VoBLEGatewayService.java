@@ -212,7 +212,7 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
         instance = this;
         metricsPushScheduler.scheduleWithFixedDelay(
                 () -> controlQueue.execute(this::pushLiveMetricsTick),
-                4, 4, java.util.concurrent.TimeUnit.SECONDS);
+                1500, 1500, java.util.concurrent.TimeUnit.MILLISECONDS);
         START_GATE.created(this);
         createNotificationChannel();
         Notification notification = new Notification.Builder(this, CHANNEL_ID)
@@ -379,6 +379,8 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                         .put("confirmation_tag", base64(VoBLEPairingManager.confirmationTag(
                                 material.pairingKey(), request.getString("challenge_id"))));
                 showReadyNotification();
+                lastPushedMetrics = "";
+                controlQueue.execute(this::pushLiveMetricsTick);
             } else {
                 throw new IllegalArgumentException("unsupported pairing operation");
             }
@@ -799,7 +801,7 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                     .put("radio_slots", SimSlotJson.radioSlots(this));
             String serialized = metrics.toString();
             long now = android.os.SystemClock.elapsedRealtime();
-            if (serialized.equals(lastPushedMetrics) && now - lastPushedMetricsAt < 12_000L) return;
+            if (serialized.equals(lastPushedMetrics) && now - lastPushedMetricsAt < 5_000L) return;
             lastPushedMetrics = serialized;
             lastPushedMetricsAt = now;
             sendControl(target.deviceId, target.sessionId, "", 0, "metrics_update", metrics);
@@ -896,7 +898,17 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                         && CallRepository.earlyMediaEligible(envelope.callId())
                         && CallRepository.state(envelope.callId()) == android.telecom.Call.STATE_DIALING);
                 next.setEarlyKeepaliveEnabled(earlyKeepalive);
-                next.start(identity, mediaKey);
+                try {
+                    next.start(identity, mediaKey);
+                } catch (java.net.ConnectException pcmDown) {
+                    BridgeLog.info("voble_media_reviving_pcm_bridge");
+                    if (com.itamas.ShizukuBridgeManager.ensureAudioBridgeReady(this)) {
+                        try { Thread.sleep(350); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                        next.start(identity, mediaKey);
+                    } else {
+                        throw pcmDown;
+                    }
+                }
                 synchronized (mediaLifecycleLock) {
                     synchronized (next) {
                         // Socket reads may complete after shutdownNow; publication

@@ -20,7 +20,7 @@ final class VoBLEDeviceSession {
 
 enum VoBLEAutoReconnectPolicy {
     static func delay(forAttempt attempt: Int) -> TimeInterval {
-        attempt <= 1 ? 0.5 : 1.5
+        attempt <= 1 ? 0.3 : 1.0
     }
 
     static func shouldReconnect(
@@ -99,14 +99,26 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
         }
         self.radio.onAccessoryAuthorized = { [weak self] id in
             guard let self else { return }
-            self.authorizedAccessoryIDs.insert(id)
             self.enabled = true
+            // Ignore redundant ASK_ACTIVATED/ASK_ADDED events if this peripheral is already
+            // connected, restoring, authenticating, or ready — prevents tearing down restored links.
+            if let existing = self.sessions[id] {
+                switch existing.central.state {
+                case .ready, .connecting, .connected, .authenticating, .pairing:
+                    return
+                default:
+                    break
+                }
+            }
+            self.authorizedAccessoryIDs.insert(id)
             self.selectedPeripheralID = id
             let session = self.prepare(peripheralID: id)
             session.central.start()
             if self.radio.poweredOn {
                 if let peer = self.radio.discoveredPeers.first(where: { $0.id == id }) {
                     session.central.connect(peer)
+                } else if self.radio.peripheral(id) != nil {
+                    self.attemptReconnect(id)
                 } else {
                     self.radio.rescan()
                 }
@@ -116,8 +128,12 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
             guard let self else { return }
             self.enabled = true
             if self.selectedPeripheralID == nil { self.selectedPeripheralID = id }
-            // Always adopt OS-restored peripherals (including AccessorySetupKit-authorized ones).
-            self.prepare(peripheralID: id).central.start()
+            // Always adopt OS-restored peripherals and immediately reconnect if powered on.
+            let session = self.prepare(peripheralID: id)
+            session.central.start()
+            if self.radio.poweredOn {
+                self.attemptReconnect(id)
+            }
         }
     }
     var selected: VoBLEDeviceSession { selectedPeripheralID.flatMap { sessions[$0] } ?? placeholder }

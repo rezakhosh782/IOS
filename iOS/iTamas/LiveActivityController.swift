@@ -186,7 +186,8 @@ enum LiveActivityStateBuilder {
                 latestSMSName: agent?.latestSMSName,
                 latestSMSSnippet: agent?.latestSMSSnippet,
                 missedCallNames: agent?.missedCallNames,
-                lastEvent: agent?.lastEvent
+                lastEvent: agent?.lastEvent,
+                languageCode: L10n.effectiveLanguage.rawValue
             )
         }
         // Calls are managed exclusively by CallKit; the Live Activity is an Agent-status
@@ -223,7 +224,8 @@ enum LiveActivityStateBuilder {
             latestSMSName: agent?.latestSMSName,
             latestSMSSnippet: agent?.latestSMSSnippet,
             missedCallNames: agent?.missedCallNames,
-            lastEvent: agent?.lastEvent
+            lastEvent: agent?.lastEvent,
+            languageCode: L10n.effectiveLanguage.rawValue
         )
     }
 }

@@ -427,7 +427,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         connect(selected, restored: false)
     }
 
-    func refreshDeviceInformation(preserveCachedUntilResponse: Bool = false, lightweight: Bool = false) async {
+    func refreshDeviceInformation(preserveCachedUntilResponse: Bool = true, lightweight: Bool = false) async {
         guard state == .ready, let identity = authenticatedIdentity else { return }
         if lightweight, deviceInformation == nil { return }
         guard !deviceInformationRequestInFlight else { return }
@@ -929,7 +929,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
             deviceInformationRefreshTask = Task { [weak self] in
                 while !Task.isCancelled {
                     let foreground = UIApplication.shared.applicationState == .active
-                    do { try await Task.sleep(for: .milliseconds(foreground ? 1500 : 6000)) } catch { return }
+                    do { try await Task.sleep(for: .milliseconds(foreground ? 1200 : 3000)) } catch { return }
                     guard let self, self.state == .ready else { return }
                     // Refresh while iOS grants BLE background execution. Suspension is system controlled.
                     if !CallKitController.shared.managesCurrentCall {
@@ -1323,7 +1323,7 @@ extension VoBLECentralController: @preconcurrency CBCentralManagerDelegate {
             self.finishStaleUnsubscriptionReset(for: peripheral)
         }
         staleUnsubscriptionTimeout = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(600), execute: timeout)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(400), execute: timeout)
     }
 
     private func finishStaleUnsubscriptionReset(for peripheral: CBPeripheral) {

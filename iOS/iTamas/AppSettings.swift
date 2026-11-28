@@ -71,6 +71,20 @@ enum AppTheme: String, CaseIterable, Identifiable {
     var accent: Color { self == .forest ? Color(red: 0.12, green: 0.47, blue: 0.38) : Color(red: 0.12, green: 0.56, blue: 0.88) }
 }
 
+
+enum UnknownSendersPreference {
+    static let filterKey = "airsim.sms-filter-unknown-senders"
+    static let silenceNotificationsKey = "airsim.sms-silence-unknown-senders"
+
+    static func isFilterEnabled(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: filterKey)
+    }
+
+    static func isSilenceNotificationsEnabled(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: silenceNotificationsKey)
+    }
+}
+
 /// Snapshot this preference when a call begins; never reconfigure live audio
 /// because a settings view or another scene changes defaults mid-call.
 enum CarrierRingbackPreference {
@@ -116,6 +130,9 @@ final class AppSettings: ObservableObject {
         appearance = AppAppearance(rawValue: defaults.string(forKey: L10n.appearanceKey) ?? "") ?? .system
         language = defaults.string(forKey: L10n.languageKey) == "fa" ? .fa : .en
         defaults.set(language.rawValue, forKey: L10n.languageKey)
+        if let suite = Bundle.main.object(forInfoDictionaryKey: "iTamasWidgetAppGroup") as? String {
+            UserDefaults(suiteName: suite)?.set(language.rawValue, forKey: L10n.languageKey)
+        }
     }
 }
 

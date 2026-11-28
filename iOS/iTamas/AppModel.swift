@@ -1245,7 +1245,7 @@ final class AppModel: ObservableObject {
             let information = central.deviceInformation
             values[bluetoothID] = AndroidAgentPresentation(
                 id: bluetoothID,
-                deviceName: information?.deviceName ?? central.currentDeviceName ?? "Android Bluetooth Agent",
+                deviceName: information?.deviceName ?? PairedAndroidDeviceStore.records().first(where: { $0.id == bluetoothID })?.deviceName ?? central.currentDeviceName ?? "Android Bluetooth Agent",
                 // A fresh device_info is authoritative even when the new SIM
                 // cannot expose its number. Falling back would retain the old
                 // number after a SIM swap.
@@ -1877,7 +1877,7 @@ final class AppModel: ObservableObject {
             Task { await VoIPPushController.shared.syncRegistration(with: api) }
         }
         localDevices.onCallEvent = { [weak self] event in _ = self?.receiveOwnedCallEvent(event) }
-        objectWillChange.throttle(for: .seconds(2), scheduler: RunLoop.main, latest: true)
+        objectWillChange.throttle(for: .milliseconds(500), scheduler: RunLoop.main, latest: true)
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in self?.publishWidgetSnapshot() }
             }.store(in: &cancellables)
@@ -2312,6 +2312,7 @@ final class AppModel: ObservableObject {
             }
         }
         vobleHub.setApplicationIsBackground(false)
+        updateApplicationIconBadge()
         if voble.state == .ready { Task { await voble.refreshDeviceInformation() } }
         let discoveryWasAlreadyStarted = initialPermissionCoordinator.didStartDiscovery
         let callWasActive = callLifecycleSnapshot.state.representsCall
@@ -3841,7 +3842,10 @@ final class AppModel: ObservableObject {
             simSlot: sms.simSlot.isEmpty ? nil : sms.simSlot
         )
         if let agentID, !agentID.isEmpty { message.sourceAgentID = agentID }
-        if historyStore.canNotifyBeforeIngestion(message) {
+        let silenceUnknown = UnknownSendersPreference.isFilterEnabled()
+            && UnknownSendersPreference.isSilenceNotificationsEnabled()
+            && contacts.contact(for: message.sender) == nil
+        if !silenceUnknown && historyStore.canNotifyBeforeIngestion(message) {
             incomingSMSNotifier.notify(message: message, displayName: contacts.displayName(for: message.sender))
         }
         let saved = PairedAndroidDeviceStore.withSMSIdentitySnapshot(
@@ -3850,10 +3854,12 @@ final class AppModel: ObservableObject {
         let storageMS = Int((ProcessInfo.processInfo.systemUptime - started) * 1_000)
         guard let saved else { return }
         if let incoming = saved.newMessages.first {
-            incomingSMSNotifier.notify(
-                message: incoming,
-                displayName: contacts.displayName(for: incoming.sender)
-            )
+            if !silenceUnknown {
+                incomingSMSNotifier.notify(
+                    message: incoming,
+                    displayName: contacts.displayName(for: incoming.sender)
+                )
+            }
             let elapsedMS = Int((ProcessInfo.processInfo.systemUptime - started) * 1_000)
             Task {
                 await AgentVerboseTraceRecorder.shared.recordEvent(
@@ -5641,6 +5647,20 @@ extension AppModel {
         if unreadMessageIDs != unread { unreadMessageIDs = unread }
         if previousSMS != latestUnreadIslandSMS?.id { scheduleIslandAttentionRefresh() }
         if unseenMissedCallIDs != missed { unseenMissedCallIDs = missed }
+        updateApplicationIconBadge()
+    }
+
+    func updateApplicationIconBadge() {
+        let total = unreadMessageIDs.count + unseenMissedCallIDs.count
+        if #available(iOS 16.0, *) {
+            UNUserNotificationCenter.current().setBadgeCount(total) { _ in }
+        } else {
+            UIApplication.shared.applicationIconBadgeNumber = total
+        }
+    }
+
+    func refreshLiveActivityForLanguageChange() async {
+        await refreshLiveActivityIdle(force: true)
     }
 
     private var flightModeCentral: VoBLECentralController? {

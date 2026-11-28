@@ -633,23 +633,44 @@ final class SetupWizardOverlay extends FrameLayout {
                 paint.setShader(null);
                 canvas.restore();
             } else if (kind == 5) {
-                // Step 3 (Default Phone App): Phone handset + ringing arcs
+                // Step 3 (Default Phone App): Smartphone actively placing a call with animated waves
+                float shake = (float) Math.sin(phase * Math.PI * 4.0) * 3.5f;
+                // Animated outward calling rings
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(unit * 0.06f);
+                for (int wIdx = 0; wIdx < 2; wIdx++) {
+                    float waveP = (phase + wIdx * 0.5f) % 1.0f;
+                    int waveAlpha = (int) ((1f - waveP) * 180);
+                    paint.setColor(Color.argb(waveAlpha, Color.red(success), Color.green(success), Color.blue(success)));
+                    canvas.drawCircle(cx, cy, unit * (0.65f + waveP * 0.65f), paint);
+                }
+                canvas.save();
+                canvas.rotate(shake, cx, cy);
+                float pw = unit * 0.88f;
+                float ph = unit * 1.48f;
+                drawPhone(canvas, cx, cy, pw, ph, primaryColor, true);
+                // Active green call avatar & call button inside phone screen
                 paint.setStyle(Paint.Style.FILL);
-                paint.setShader(new LinearGradient(cx - unit, cy - unit, cx + unit, cy + unit,
-                        primaryColor, secondaryColor, Shader.TileMode.CLAMP));
-                canvas.drawCircle(cx, cy, unit * 0.85f, paint);
-                paint.setShader(null);
+                paint.setColor(Color.argb(46, Color.red(success), Color.green(success), Color.blue(success)));
+                canvas.drawCircle(cx, cy - ph * 0.12f, pw * (0.26f + 0.05f * phase), paint);
+                paint.setColor(success);
+                canvas.drawCircle(cx, cy - ph * 0.12f, pw * 0.18f, paint);
+                // White phone handset glyph inside avatar
                 paint.setColor(Color.WHITE);
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeCap(Paint.Cap.ROUND);
-                paint.setStrokeWidth(unit * 0.14f);
-                canvas.drawArc(new RectF(cx - unit * 0.42f, cy - unit * 0.42f, cx + unit * 0.42f, cy + unit * 0.42f),
-                        130, 100, false, paint);
-                paint.setAlpha((int) (110 + 145 * phase));
-                paint.setStrokeWidth(unit * 0.08f);
-                canvas.drawArc(new RectF(cx - unit * 0.20f, cy - unit * 0.62f, cx + unit * 0.62f, cy + unit * 0.20f),
-                        -75, 65, false, paint);
-                paint.setAlpha(255);
+                paint.setStrokeWidth(pw * 0.065f);
+                canvas.drawArc(new RectF(cx - pw * 0.10f, cy - ph * 0.12f - pw * 0.10f,
+                        cx + pw * 0.10f, cy - ph * 0.12f + pw * 0.10f), 135, 95, false, paint);
+                // Simulated calling status bar + green answer pill at bottom of screen
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(dark ? Color.argb(130, 226, 232, 240) : Color.argb(95, 30, 41, 59));
+                canvas.drawRoundRect(new RectF(cx - pw * 0.24f, cy + ph * 0.08f, cx + pw * 0.24f, cy + ph * 0.13f),
+                        pw * 0.03f, pw * 0.03f, paint);
+                paint.setColor(success);
+                canvas.drawRoundRect(new RectF(cx - pw * 0.20f, cy + ph * 0.22f, cx + pw * 0.20f, cy + ph * 0.34f),
+                        pw * 0.08f, pw * 0.08f, paint);
+                canvas.restore();
             } else if (kind == 6) {
                 // Step 4 (Call Audio Bridge): Animated Equalizer Waveform
                 paint.setStyle(Paint.Style.FILL);

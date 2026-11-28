@@ -33,12 +33,23 @@ struct BridgeDashboardView: View {
     }
     private var canDisconnect: Bool { online || connecting }
     private var bridgeColor: Color { online ? .green : (connecting ? .orange : .secondary) }
+    private static let genericAndroidNames: Set<String> = [
+        "Android Bluetooth Agent", "Android Phone", "Android device", "دستگاه اندروید"
+    ]
     private var androidDeviceName: String {
         if let agent {
             let configuredName = agent.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !configuredName.isEmpty { return configuredName }
+            if !configuredName.isEmpty && !Self.genericAndroidNames.contains(configuredName) {
+                return configuredName
+            }
         }
-        if !cachedAndroidName.isEmpty { return cachedAndroidName }
+        if !cachedAndroidName.isEmpty && !Self.genericAndroidNames.contains(cachedAndroidName) {
+            return cachedAndroidName
+        }
+        if let stored = PairedAndroidDeviceStore.records().first?.deviceName.trimmingCharacters(in: .whitespacesAndNewlines),
+           !stored.isEmpty && !Self.genericAndroidNames.contains(stored) {
+            return stored
+        }
         return dashboardText("Android device", "دستگاه اندروید")
     }
     private var iPhoneDisplayName: String {
@@ -160,7 +171,7 @@ struct BridgeDashboardView: View {
     private func syncCachedAndroidCard() {
         guard let agent else { return }
         let name = agent.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !name.isEmpty { cachedAndroidName = name }
+        if !name.isEmpty && !Self.genericAndroidNames.contains(name) { cachedAndroidName = name }
         if let battery = model.androidBattery(for: agent.id) {
             cachedBatteryPercent = battery.percent
             cachedBatteryCharging = battery.charging

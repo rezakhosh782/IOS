@@ -595,8 +595,7 @@ public final class MainActivity extends Activity {
         heroStatus = null; heroHint = null;
         callsFeatureStatus = null; messagesFeatureStatus = null; audioFeatureStatus = null;
         currentPage = page;
-        int pageBackground = page == Page.FAVORITES || page == Page.RECENTS || page == Page.CONTACTS
-                || page == Page.CALLS || page == Page.VOICEMAIL ? (darkMode ? Color.BLACK : Color.WHITE) : BG;
+        int pageBackground = BG;
         if (shellRoot != null) shellRoot.setBackgroundColor(pageBackground);
         getWindow().setStatusBarColor(pageBackground);
         getWindow().setNavigationBarColor(pageBackground);
@@ -718,19 +717,65 @@ public final class MainActivity extends Activity {
             list.addView(grant); return root;
         }
         String[] fields = {CallLog.Calls.CACHED_NAME, CallLog.Calls.NUMBER, CallLog.Calls.TYPE, CallLog.Calls.DATE};
+        boolean fa = AppLocalization.isPersian();
         try (Cursor cursor = getContentResolver().query(CallLog.Calls.CONTENT_URI, fields, null, null,
                 CallLog.Calls.DATE + " DESC")) {
             int count = 0;
-            if (cursor != null) while (cursor.moveToNext() && count++ < 60) {
+            if (cursor != null) while (cursor.moveToNext() && count < 60) {
                 String name = cursor.getString(0), dial = cursor.getString(1);
                 int type = cursor.getInt(2);
-                String when = android.text.format.DateFormat.format("HH:mm", cursor.getLong(3)).toString();
-                TextView row = label((name == null || name.isEmpty() ? dial : name) + "  ·  " + when, 16,
-                        type == CallLog.Calls.MISSED_TYPE ? Color.rgb(230, 60, 70) : TEXT,
-                        Gravity.START | Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(12), 0, dp(12), 0);
-                row.setOnClickListener(v -> { showPage(Page.CALLS); number.setText(dial); });
-                list.addView(row, new LinearLayout.LayoutParams(-1, dp(64)));
+                long ts = cursor.getLong(3);
+                String display = (name == null || name.trim().isEmpty()) ? (dial == null ? "—" : dial) : name.trim();
+                String when = android.text.format.DateFormat.format("HH:mm", ts).toString();
+                boolean missed = type == CallLog.Calls.MISSED_TYPE || type == CallLog.Calls.REJECTED_TYPE;
+                boolean outgoing = type == CallLog.Calls.OUTGOING_TYPE;
+                int accent = missed ? DANGER : (outgoing ? BLUE : PRIMARY);
+                String typeLabel = missed ? (fa ? "تماس بی‌پاسخ" : "Missed")
+                        : (outgoing ? (fa ? "تماس خروجی" : "Outgoing") : (fa ? "تماس ورودی" : "Incoming"));
+                String arrow = missed ? "↙" : (outgoing ? "↗" : "↘");
+
+                LinearLayout cardRow = card(SURFACE, 18);
+                cardRow.setOrientation(LinearLayout.HORIZONTAL);
+                cardRow.setGravity(Gravity.CENTER_VERTICAL);
+                cardRow.setPadding(dp(12), dp(10), dp(12), dp(10));
+
+                TextView avatar = label(display.substring(0, 1).toUpperCase(java.util.Locale.ROOT), 17, accent, Gravity.CENTER);
+                avatar.setTypeface(uiTypeface(true));
+                avatar.setBackground(rounded(Color.argb(darkMode ? 45 : 28, Color.red(accent), Color.green(accent), Color.blue(accent)), 22, 0, 0));
+                cardRow.addView(avatar, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+                LinearLayout info = column(0);
+                LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+                ip.setMarginStart(dp(12));
+                TextView titleView = label(display, 15, missed ? DANGER : TEXT, Gravity.START);
+                titleView.setTypeface(uiTypeface(true));
+                titleView.setMaxLines(1);
+                titleView.setEllipsize(TextUtils.TruncateAt.END);
+                info.addView(titleView);
+                TextView subView = label(arrow + " " + typeLabel + (name != null && !name.isEmpty() && dial != null ? " · " + dial : ""), 12, MUTED, Gravity.START);
+                subView.setMaxLines(1);
+                subView.setEllipsize(TextUtils.TruncateAt.END);
+                info.addView(subView, matchWithTop(2));
+                cardRow.addView(info, ip);
+
+                TextView timeView = label(when, 12, MUTED, Gravity.END | Gravity.CENTER_VERTICAL);
+                timeView.setPadding(dp(6), 0, dp(8), 0);
+                cardRow.addView(timeView);
+
+                ImageView callBtn = icon(getResources().getIdentifier("line_sym_action_call", "drawable", getPackageName()), PRIMARY, 34);
+                callBtn.setPadding(dp(7), dp(7), dp(7), dp(7));
+                callBtn.setBackground(rounded(Color.argb(darkMode ? 45 : 26, Color.red(PRIMARY), Color.green(PRIMARY), Color.blue(PRIMARY)), 17, 0, 0));
+                cardRow.addView(callBtn, new LinearLayout.LayoutParams(dp(34), dp(34)));
+
+                cardRow.setOnClickListener(v -> { showPage(Page.CALLS); number.setText(dial); });
+                animateButton(cardRow);
+                if (count < 12 && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    cardRow.setAlpha(0f);
+                    cardRow.setTranslationY(dp(10));
+                    cardRow.animate().alpha(1f).translationY(0f).setStartDelay(count * 22L).setDuration(220).start();
+                }
+                list.addView(cardRow, matchWithTop(8));
+                count++;
             }
         } catch (RuntimeException error) { BridgeLog.error("recents_query_failed", error); }
         return root;
@@ -911,37 +956,50 @@ public final class MainActivity extends Activity {
         root.addView(hero, matchWithTop(12));
         LinearLayout lines = row();
         for (int slot = 0; slot < 2; slot++) {
-            LinearLayout panel = card(SURFACE, 18);
+            LinearLayout panel = card(SURFACE, 20);
             panel.setOrientation(LinearLayout.VERTICAL);
-            panel.setPadding(dp(12), dp(12), dp(12), dp(12));
+            panel.setPadding(dp(13), dp(12), dp(13), dp(12));
+            LinearLayout topRow = row();
+            topRow.setGravity(Gravity.CENTER_VERTICAL);
             String title = AppLocalization.isPersian() ? (slot == 0 ? "سیم‌کارت ۱" : "سیم‌کارت ۲") : "SIM " + (slot + 1);
-            panel.addView(label(title, 12, MUTED, Gravity.START));
-            simNames[slot] = label("", 15, TEXT, Gravity.START);
-            simNames[slot].setTypeface(uiTypeface(true));
-            panel.addView(simNames[slot], matchWithTop(4));
+            TextView slotBadge = label(title, 11, MUTED, Gravity.START | Gravity.CENTER_VERTICAL);
+            slotBadge.setTypeface(uiTypeface(true));
+            topRow.addView(slotBadge, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             LinearLayout bars = new LinearLayout(this);
             bars.setGravity(Gravity.BOTTOM);
             bars.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
             for (int i = 0; i < 4; i++) {
                 View bar = new View(this);
                 simBars[slot][i] = bar;
-                LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(5), dp(5 + i * 3));
+                LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(4), dp(5 + i * 3));
                 size.rightMargin = dp(2);
                 bars.addView(bar, size);
             }
-            LinearLayout signalRow = row();
-            signalRow.setGravity(Gravity.CENTER_VERTICAL);
-            simSignals[slot] = label("", 12, MUTED, Gravity.START | Gravity.CENTER_VERTICAL);
-            signalRow.addView(simSignals[slot], new LinearLayout.LayoutParams(0, dp(30), 1));
-            signalRow.addView(bars);
-            panel.addView(signalRow, matchWithTop(8));
-            final int selectedSlot = slot;
-            networkLabels[slot] = label("", 12, BLUE, Gravity.START);
+            topRow.addView(bars);
+            panel.addView(topRow);
+            simNames[slot] = label("", 15, TEXT, Gravity.START);
+            simNames[slot].setTypeface(uiTypeface(true));
+            simNames[slot].setMaxLines(1);
+            simNames[slot].setEllipsize(TextUtils.TruncateAt.END);
+            panel.addView(simNames[slot], matchWithTop(4));
+            simSignals[slot] = label("", 11, MUTED, Gravity.START);
+            simSignals[slot].setVisibility(View.GONE);
+            panel.addView(simSignals[slot]);
+            networkLabels[slot] = label("", 12, PRIMARY, Gravity.START);
             networkLabels[slot].setTypeface(uiTypeface(true));
-            networkLabels[slot].setPadding(0, dp(6), 0, dp(3));
-            panel.addView(networkLabels[slot]);
+            networkLabels[slot].setPadding(dp(8), dp(4), dp(8), dp(4));
+            networkLabels[slot].setBackground(rounded(darkMode ? Color.argb(40, 16, 185, 129) : Color.argb(26, 13, 148, 136), 10, 0, 0));
+            LinearLayout.LayoutParams netParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            netParams.topMargin = dp(8);
+            panel.addView(networkLabels[slot], netParams);
+            final int selectedSlot = slot;
+            TextView changeNet = label(AppLocalization.isPersian() ? "تغییر نوع شبکه ‹" : "Change network ›", 12, BLUE, Gravity.START);
+            changeNet.setTypeface(uiTypeface(true));
+            changeNet.setPadding(0, dp(8), 0, dp(2));
+            panel.addView(changeNet);
             panel.setOnClickListener(v -> chooseNetworkType(selectedSlot));
-            lines.addView(panel, slot == 0 ? weightedWithEnd(4) : weightedWithStart(4));
+            animateButton(panel);
+            lines.addView(panel, slot == 0 ? weightedWithEnd(5) : weightedWithStart(5));
         }
         root.addView(lines, matchWithTop(10));
         refreshSimCards();
@@ -952,10 +1010,19 @@ public final class MainActivity extends Activity {
         }
         renderConnectionState();
 
-        root.addView(sectionTitle(AppLocalization.t("On this phone")), matchWithTop(18));
-        callsFeatureStatus = connectionFeatureRow(root, "Calls", getResources().getIdentifier("line_sym_action_call", "drawable", getPackageName()), PRIMARY);
-        messagesFeatureStatus = connectionFeatureRow(root, "Text messages", getResources().getIdentifier("line_sym_action_email", "drawable", getPackageName()), BLUE);
-        audioFeatureStatus = connectionFeatureRow(root, AppLocalization.t("Audio Bridge"), getResources().getIdentifier("line_ic_btn_speak_now", "drawable", getPackageName()), CYAN);
+        LinearLayout featuresBox = card(SURFACE, 20);
+        featuresBox.setOrientation(LinearLayout.VERTICAL);
+        featuresBox.setPadding(dp(14), dp(6), dp(14), dp(6));
+        callsFeatureStatus = compactJustifiedFeatureRow(featuresBox,
+                AppLocalization.isPersian() ? "تماس" : "Call",
+                getResources().getIdentifier("line_sym_action_call", "drawable", getPackageName()), PRIMARY, true);
+        messagesFeatureStatus = compactJustifiedFeatureRow(featuresBox,
+                AppLocalization.isPersian() ? "پیامک" : "SMS",
+                getResources().getIdentifier("line_sym_action_email", "drawable", getPackageName()), BLUE, true);
+        audioFeatureStatus = compactJustifiedFeatureRow(featuresBox,
+                AppLocalization.t("Audio Bridge"),
+                getResources().getIdentifier("line_ic_btn_speak_now", "drawable", getPackageName()), CYAN, false);
+        root.addView(featuresBox, matchWithTop(12));
         renderConnectionState();
 
         status = label("", 12, MUTED, Gravity.START);
@@ -1037,9 +1104,7 @@ public final class MainActivity extends Activity {
                             technology = "5G";
                     }
                 } catch (RuntimeException unavailable) { /* Network type may be restricted by the device. */ }
-                networkLabels[slot].setText((fa ? "اینترنت: " : "Network: ") + technology
-                        + (lastSimSubscription[slot] >= 0
-                            ? (fa ? "  ·  تغییر نوع شبکه ›" : "  ·  Change network ›") : ""));
+                networkLabels[slot].setText((fa ? "اینترنت " : "Data ") + technology);
             }
             for (int i = 0; i < 4; i++)
                 simBars[slot][i].setBackground(rounded(i < level ? PRIMARY : BORDER, 2, 0, 0));
@@ -1152,31 +1217,73 @@ public final class MainActivity extends Activity {
     }
 
     private void systemHealthSection(LinearLayout root) {
-        LinearLayout firstRow = row();
-        agentHealthTile = healthTile(RuntimeMode.agentLabel(this),
-                agentOnline ? AppLocalization.t("Online") : agentDetail,
-                android.R.drawable.ic_menu_manage, agentOnline);
-        agentHealthTile.view.setOnClickListener(v -> showFeatureDetails(Feature.AGENT));
-        firstRow.addView(agentHealthTile.view, weightedWithEnd(5));
-        pcmHealthTile = healthTile(AppLocalization.t("Audio Bridge"),
-                pcmBridgeRunning() ? AppLocalization.t("Process running") : AppLocalization.t("Not started"),
-                android.R.drawable.ic_media_play, pcmBridgeRunning());
-        pcmHealthTile.view.setOnClickListener(v -> showFeatureDetails(Feature.AUDIO_BRIDGE));
-        firstRow.addView(pcmHealthTile.view, weightedWithStart(5));
-        root.addView(firstRow, matchWithTop(16));
+        boolean fa = AppLocalization.isPersian();
+        LinearLayout container = card(SURFACE, 20);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(14), dp(8), dp(14), dp(8));
 
-        LinearLayout secondRow = row();
-        pushHealthTile = healthTile(AppLocalization.t("Push / Relay"), pushDetail,
-                android.R.drawable.stat_notify_sync, pushConfigured);
-        pushHealthTile.view.setOnClickListener(v -> showFeatureDetails(Feature.PUSH));
-        secondRow.addView(pushHealthTile.view, weightedWithEnd(5));
-        privilegeHealthTile = healthTile(AppLocalization.t("Permission channel"),
-                privilegeReady() ? ShizukuBridgeManager.get(this).activePrivilegeLabel() + " Connected"
-                        : AppLocalization.t("To be connected"),
-                android.R.drawable.ic_lock_idle_lock, privilegeReady());
-        privilegeHealthTile.view.setOnClickListener(v -> showFeatureDetails(Feature.SHIZUKU));
-        secondRow.addView(privilegeHealthTile.view, weightedWithStart(5));
-        root.addView(secondRow, matchWithTop(10));
+        agentHealthTile = healthRowTile(
+                fa ? "سرویس برنامه" : "App Service",
+                agentOnline ? (fa ? "فعال و آماده" : "Online & Ready") : (fa ? "غیرفعال" : "Offline"),
+                getResources().getIdentifier("line_sym_action_call", "drawable", getPackageName()),
+                agentOnline, true);
+        container.addView(agentHealthTile.view);
+
+        pcmHealthTile = healthRowTile(
+                fa ? "پل صوتی تماس" : "Call Audio Bridge",
+                pcmBridgeRunning() ? (fa ? "در حال اجرا" : "Running") : (fa ? "متوقف" : "Stopped"),
+                getResources().getIdentifier("line_ic_btn_speak_now", "drawable", getPackageName()),
+                pcmBridgeRunning(), true);
+        container.addView(pcmHealthTile.view);
+
+        pushHealthTile = healthRowTile(
+                fa ? "کانال بلوتوث / اعلان" : "Bluetooth / Push Channel",
+                pushConfigured ? (fa ? "پیکربندی‌شده" : "Configured") : (fa ? "در حالت محلی" : "Local Mode"),
+                android.R.drawable.stat_sys_data_bluetooth,
+                pushConfigured || com.itamas.voble.VoBLEGatewayService.isAuthenticated(), true);
+        container.addView(pushHealthTile.view);
+
+        privilegeHealthTile = healthRowTile(
+                fa ? "دسترسی سیستمی (ADB)" : "System Privilege (ADB)",
+                privilegeReady()
+                        ? (fa ? "متصل (" + ShizukuBridgeManager.get(this).activePrivilegeLabel() + ")" : ShizukuBridgeManager.get(this).activePrivilegeLabel() + " Connected")
+                        : (fa ? "نیاز به اتصال" : "Not connected"),
+                android.R.drawable.ic_lock_idle_lock,
+                privilegeReady(), false);
+        container.addView(privilegeHealthTile.view);
+
+        root.addView(container, matchWithTop(12));
+    }
+
+    private HealthTile healthRowTile(String title, String value, int iconRes, boolean ok, boolean withDivider) {
+        LinearLayout wrapper = column(0);
+        LinearLayout rowLayout = row();
+        rowLayout.setGravity(Gravity.CENTER_VERTICAL);
+        rowLayout.setPadding(dp(2), dp(10), dp(2), dp(10));
+        int accent = ok ? PRIMARY : WARNING;
+        ImageView img = icon(iconRes, accent, 34);
+        img.setPadding(dp(7), dp(7), dp(7), dp(7));
+        img.setBackground(rounded(Color.argb(darkMode ? 45 : 26, Color.red(accent), Color.green(accent), Color.blue(accent)), 11, 0, 0));
+        rowLayout.addView(img, new LinearLayout.LayoutParams(dp(34), dp(34)));
+
+        TextView titleView = label(title, 14, TEXT, Gravity.START | Gravity.CENTER_VERTICAL);
+        titleView.setTypeface(uiTypeface(true));
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        tp.setMarginStart(dp(12));
+        rowLayout.addView(titleView, tp);
+
+        TextView valueView = label(value, 12, ok ? PRIMARY : MUTED, Gravity.END | Gravity.CENTER_VERTICAL);
+        valueView.setTypeface(uiTypeface(true));
+        rowLayout.addView(valueView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        wrapper.addView(rowLayout);
+        if (withDivider) {
+            View div = new View(this);
+            div.setBackgroundColor(BORDER);
+            LinearLayout.LayoutParams dpDiv = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+            dpDiv.setMarginStart(dp(46));
+            wrapper.addView(div, dpDiv);
+        }
+        return new HealthTile(wrapper, valueView);
     }
 
     private void insertDialDigit(String value) {
@@ -1241,16 +1348,37 @@ public final class MainActivity extends Activity {
         return state;
     }
 
+    private TextView compactJustifiedFeatureRow(LinearLayout container, String title, int iconResource, int accent, boolean withDivider) {
+        LinearLayout entry = row();
+        entry.setGravity(Gravity.CENTER_VERTICAL);
+        entry.setPadding(dp(2), dp(8), dp(2), dp(8));
+        ImageView symbol = icon(iconResource, accent, 22);
+        entry.addView(symbol, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        TextView heading = label(title, 14, TEXT, Gravity.START | Gravity.CENTER_VERTICAL);
+        heading.setTypeface(uiTypeface(true));
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        hp.setMarginStart(dp(10));
+        entry.addView(heading, hp);
+        TextView state = label("", 13, DANGER, Gravity.END | Gravity.CENTER_VERTICAL);
+        state.setTypeface(uiTypeface(true));
+        entry.addView(state, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        container.addView(entry, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (withDivider) {
+            View div = new View(this);
+            div.setBackgroundColor(BORDER);
+            LinearLayout.LayoutParams dpDiv = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+            dpDiv.setMarginStart(dp(32));
+            container.addView(div, dpDiv);
+        }
+        return state;
+    }
+
     private void renderFeatureState(TextView label, boolean connected) {
         if (label == null) return;
         label.setText(connected && AppLocalization.isPersian()
-                ? "متصل" : AppLocalization.t(connected ? "Connected" : "Disconnected"));
-        int tone = connected ? PRIMARY : DANGER;
-        int fill = connected
-                ? (darkMode ? Color.rgb(25, 71, 53) : Color.rgb(222, 246, 232))
-                : (darkMode ? Color.rgb(77, 37, 47) : Color.rgb(255, 231, 235));
-        label.setTextColor(tone);
-        label.setBackground(rounded(fill, 15, tone, 1));
+                ? "● متصل" : (AppLocalization.isPersian() ? "○ قطع" : (connected ? "● Connected" : "○ Disconnected")));
+        label.setTextColor(connected ? PRIMARY : DANGER);
+        label.setBackground(null);
     }
 
     private void renderConnectionState() {
@@ -1316,7 +1444,7 @@ public final class MainActivity extends Activity {
 
     private View callsPage() {
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(darkMode ? Color.BLACK : Color.WHITE);
+        root.setBackgroundColor(BG);
         root.setPadding(0, 0, 0, dp(86));
         root.addView(phonePageMenu(), new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.TOP | Gravity.END));
         LinearLayout dialCard = column(0);
@@ -1358,8 +1486,14 @@ public final class MainActivity extends Activity {
                     caption.setTypeface(Typeface.DEFAULT_BOLD);
                     key.addView(caption);
                 }
-                key.setBackground(rounded(darkMode ? Color.rgb(32, 32, 32) : Color.WHITE,
-                        42, darkMode ? Color.rgb(82, 82, 82) : Color.rgb(228, 228, 228), 1));
+                android.graphics.drawable.GradientDrawable keyGlass = new android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                        darkMode ? new int[]{Color.argb(215, 48, 52, 62), Color.argb(195, 30, 33, 41)}
+                                 : new int[]{Color.argb(235, 255, 255, 255), Color.argb(220, 236, 240, 247)});
+                keyGlass.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                keyGlass.setStroke(dp(1), darkMode ? Color.argb(70, 255, 255, 255) : Color.argb(190, 255, 255, 255));
+                key.setBackground(keyGlass);
+                key.setElevation(dp(4));
                 key.setContentDescription(digit);
                 key.setOnClickListener(v -> insertDialDigit(digit));
                 if ("0".equals(digit)) key.setOnLongClickListener(v -> { insertDialDigit("+"); return true; });
@@ -2158,25 +2292,49 @@ public final class MainActivity extends Activity {
                 "Open iTamas on iPhone. For nearby pairing, enable Bluetooth and requested permissions. For network pairing, connect both devices to a reachable shared or configured private network.",
                 "Tap Connect To iPhone on Android to start pairing. On iPhone open the add/connect Android screen and select the Android device. Confirm pairing on both devices. Check the dashboard and System health, then place a test call."
         };
+        int[] stepIcons = {
+                android.R.drawable.ic_lock_idle_lock,
+                getResources().getIdentifier("line_sym_action_call", "drawable", getPackageName()),
+                getResources().getIdentifier("line_ic_btn_speak_now", "drawable", getPackageName()),
+                getResources().getIdentifier("line_sym_action_email", "drawable", getPackageName()),
+                android.R.drawable.stat_sys_data_bluetooth,
+                android.R.drawable.ic_menu_share
+        };
+        int[] stepColors = {BLUE, PRIMARY, CYAN, Color.rgb(139, 92, 246), Color.rgb(14, 165, 233), SUCCESS};
         for (int i = 0; i < titles.length; i++) {
-            LinearLayout card = card(SURFACE, 20);
+            int accent = stepColors[i % stepColors.length];
+            LinearLayout card = card(SURFACE, 22);
             card.setOrientation(LinearLayout.VERTICAL);
             card.setPadding(dp(16), dp(15), dp(16), dp(15));
-            TextView title = label(titles[i], 16, PRIMARY, Gravity.START);
-            title.setTypeface(uiTypeface(true));
             LinearLayout header = row();
-            TextView symbol = label(new String[]{"▣", "✆", "◉", "✉", "⌁", "⇄"}[i], 24, PRIMARY, Gravity.CENTER);
-            header.addView(symbol, new LinearLayout.LayoutParams(dp(38), dp(38)));
-            header.addView(title, new LinearLayout.LayoutParams(0, dp(38), 1));
-            guideChecks[i] = label("", 20, PRIMARY, Gravity.CENTER);
-            header.addView(guideChecks[i], new LinearLayout.LayoutParams(dp(32), dp(38)));
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            ImageView badgeIcon = icon(stepIcons[i], accent, 38);
+            badgeIcon.setPadding(dp(8), dp(8), dp(8), dp(8));
+            badgeIcon.setBackground(rounded(Color.argb(darkMode ? 48 : 26, Color.red(accent), Color.green(accent), Color.blue(accent)), 12, 0, 0));
+            header.addView(badgeIcon, new LinearLayout.LayoutParams(dp(38), dp(38)));
+            TextView title = label(titles[i], 15, TEXT, Gravity.START | Gravity.CENTER_VERTICAL);
+            title.setTypeface(uiTypeface(true));
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            tp.setMarginStart(dp(12));
+            header.addView(title, tp);
+            guideChecks[i] = label("", 18, PRIMARY, Gravity.CENTER);
+            header.addView(guideChecks[i], new LinearLayout.LayoutParams(dp(30), dp(30)));
             card.addView(header);
-            card.addView(label(details[i], 14, TEXT, Gravity.START), matchWithTop(8));
+            TextView body = label(details[i], 13, MUTED, Gravity.START);
+            body.setLineSpacing(dp(3), 1f);
+            card.addView(body, matchWithTop(10));
             int step = i;
-            TextView action = secondaryButton(fa ? "رفتن به این مرحله  ←" : "Open this step  →");
+            TextView action = secondaryButton(fa ? "انجام این مرحله  ‹" : "Open this step  ›");
+            action.setTextColor(accent);
             action.setOnClickListener(v -> openGuideStep(step));
+            animateButton(action);
             guideActions[i] = action;
             card.addView(action, matchWithTop(12));
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                card.setAlpha(0f);
+                card.setTranslationY(dp(12));
+                card.animate().alpha(1f).translationY(0f).setStartDelay(i * 45L).setDuration(240).start();
+            }
             root.addView(card, matchWithTop(10));
         }
         refreshGuideChecks();
@@ -2309,8 +2467,7 @@ public final class MainActivity extends Activity {
                     : MainScreenPresentation.voBLEPairingCode(
                         com.itamas.voble.VoBLEGatewayService.pendingPairingCode()),
                 authenticated ? 22 : 32, authenticated ? SUCCESS : PRIMARY, Gravity.CENTER);
-        voBLEPairingCodeView.setTypeface(authenticated
-                ? uiTypeface(true) : Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        voBLEPairingCodeView.setTypeface(uiTypeface(true));
         voBLEPairingCodeView.setTextDirection(View.TEXT_DIRECTION_LTR);
         voBLEPairingCodeView.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         voBLEPairingCodeView.setLetterSpacing(authenticated ? 0f : 0.12f);
@@ -2388,6 +2545,10 @@ public final class MainActivity extends Activity {
             voBLEPairingCodeView.setText(authenticated
                     ? (AppLocalization.isPersian() ? "اتصال امن برقرار است" : "Connected Securely")
                     : (hasCode ? formatted : (AppLocalization.isPersian() ? "در انتظار آیفون…" : "Waiting for iPhone…")));
+            voBLEPairingCodeView.setTypeface(hasCode && !authenticated
+                    ? Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    : uiTypeface(true));
+            voBLEPairingCodeView.setLetterSpacing(hasCode && !authenticated ? 0.14f : 0f);
             voBLEPairingCodeView.setTextColor(authenticated ? SUCCESS : (hasCode ? PRIMARY : MUTED));
         }
         if (voBLEClearCredentialButton != null) {

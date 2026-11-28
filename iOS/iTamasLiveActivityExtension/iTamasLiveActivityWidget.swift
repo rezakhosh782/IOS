@@ -69,7 +69,7 @@ struct iTamasLiveActivityWidget: Widget {
                     if usesAgentList(state) {
                         VStack(alignment: .leading, spacing: 5) {
                             if state.phase == .offline {
-                                Text(disconnectedAlertLine())
+                                Text(disconnectedAlertLine(state))
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.orange)
                                     .lineLimit(2)
@@ -134,7 +134,7 @@ struct iTamasLiveActivityWidget: Widget {
         case .active, .incoming, .held:
             EmptyView()
         case .offline:
-            Text(PresentationLocalizer.selectedLanguage == "fa"
+            Text(isPersian(state)
                  ? "آیفون به گوشی اندروید متصل نیست"
                  : "iPhone is not connected to Android phone")
                 .font(.caption.weight(.semibold))
@@ -332,7 +332,7 @@ struct iTamasLiveActivityWidget: Widget {
                 androidBattery(state)
             }
             if state.phase == .offline {
-                Text(disconnectedAlertLine())
+                Text(disconnectedAlertLine(state))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -632,7 +632,7 @@ struct iTamasLiveActivityWidget: Widget {
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(.cyan)
         } else if state.phase == .offline {
-            Text(PresentationLocalizer.t("Offline"))
+            Text(isPersian(state) ? "آفلاین" : "Offline")
                 .font(.headline)
                 .foregroundStyle(.white.opacity(0.55))
         }
@@ -1019,12 +1019,16 @@ struct iTamasLiveActivityWidget: Widget {
         case .cloudStandby:
             return connectionStatusLine(state, compactBluetooth: compactBluetooth) ?? state.phase.title
         case .offline:
-            return disconnectedAlertLine()
+            return disconnectedAlertLine(state)
         }
     }
 
-    private func disconnectedAlertLine() -> String {
-        PresentationLocalizer.selectedLanguage == "fa"
+    private func isPersian(_ state: iTamasCallActivityAttributes.ContentState) -> Bool {
+        (state.languageCode ?? PresentationLocalizer.selectedLanguage) == "fa"
+    }
+
+    private func disconnectedAlertLine(_ state: iTamasCallActivityAttributes.ContentState) -> String {
+        isPersian(state)
             ? "ارتباط با اندروید قطع شده! مجدد وصل شوید!!"
             : "Disconnected from Android! Please reconnect!!"
     }
