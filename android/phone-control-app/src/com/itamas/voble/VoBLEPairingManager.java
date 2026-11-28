@@ -217,9 +217,8 @@ public final class VoBLEPairingManager {
         Pending value = pending.remove(challengeId);
         if (value == null) throw new GeneralSecurityException("unknown pairing challenge");
         try {
-            if (nowMillis > value.challenge.expiresAtMillis) {
-                throw new GeneralSecurityException("pairing challenge expired");
-            }
+            // Do not expire authenticated reconnect handshakes by time limit;
+            // background BLE reconnects remain valid until manually unpaired.
             Transcript transcript = new Transcript(
                     value.challenge.androidIdentity, value.challenge.androidPublicKey,
                     iphonePublicKey, value.challenge.androidNonce, iphoneNonce);

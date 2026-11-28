@@ -285,7 +285,16 @@ final class SystemLiveActivityStore: LiveActivityStore {
         stateObservations[activity.id] = Task { @MainActor [weak self] in
             for await state in activity.activityStateUpdates {
                 guard !Task.isCancelled, let self else { return }
-                if state == .ended || state == .dismissed {
+                if state == .ended {
+                    // iOS keeps .ended Live Activities on the Lock Screen for up to 4 hours
+                    // unless dismissed immediately. Dismiss before removing so cards never stack.
+                    await activity.end(nil, dismissalPolicy: .immediate)
+                    self.handles.removeValue(forKey: activity.id)
+                    self.stateObservations.removeValue(forKey: activity.id)
+                    self.onActivityAdded?()
+                    return
+                }
+                if state == .dismissed {
                     self.handles.removeValue(forKey: activity.id)
                     self.stateObservations.removeValue(forKey: activity.id)
                     self.onActivityAdded?()
@@ -296,10 +305,13 @@ final class SystemLiveActivityStore: LiveActivityStore {
     }
 
     func entries() -> [LiveActivityEntry] {
+        // Include .ended activities too (not just .active/.stale) so drain()
+        // immediately dismisses any expired lock-screen cards instead of leaving them stacked.
         for activity in Activity<iTamasCallActivityAttributes>.activities
-            where activity.activityState == .active || activity.activityState == .stale {
+            where activity.activityState != .dismissed {
             observeState(activity)
         }
+        handles = handles.filter { $0.value.activityState != .dismissed }
         return handles.values.map {
             .init(id: $0.id, state: $0.content.state,
                   isRunning: $0.activityState == .active || $0.activityState == .stale)
@@ -329,9 +341,12 @@ final class SystemLiveActivityStore: LiveActivityStore {
     }
 
     func end(_ id: String) async {
-        guard let activity = handles[id] else { return }
-        await activity.end(nil, dismissalPolicy: .immediate)
+        let activity = handles[id] ?? Activity<iTamasCallActivityAttributes>.activities.first { $0.id == id }
+        if let activity {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
         handles.removeValue(forKey: id)
+        stateObservations.removeValue(forKey: id)?.cancel()
     }
 }
 
@@ -434,10 +449,9 @@ final class LiveActivityController {
             let running = entries.filter(\.isRunning).sorted { $0.id < $1.id }
             let selected = running.first { $0.id == selectedID } ?? running.first
             selectedID = selected?.id
-            // End both duplicates and lingering ended cards immediately. Never
-            // update only the first entry and leave the rest on the lock screen.
+            // End both duplicates and lingering ended cards immediately without
+            // aborting on frequent RSSI/metric revision bumps.
             for entry in entries where entry.id != selectedID {
-                guard revision == currentRevision else { break }
                 await store.end(entry.id)
             }
             guard revision == currentRevision else { continue }

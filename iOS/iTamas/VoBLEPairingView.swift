@@ -7,6 +7,8 @@ struct VoBLEPairingView: View {
     @State private var unpairing = false
     @State private var pulse = false
     @State private var qrMessage = ""
+    @State private var enteredCode = ""
+    @State private var codeMismatch = false
     let scannedQR: iTamasPairingQR?
 
     init(scannedQR: iTamasPairingQR? = nil) { self.scannedQR = scannedQR }
@@ -52,14 +54,23 @@ struct VoBLEPairingView: View {
                                     if let error {
                                         qrMessage = error.localizedDescription
                                     }
+                                    if let firstPeer = visiblePeers.first {
+                                        model.vobleHub.connect(firstPeer, qr: scannedQR)
+                                    }
                                 }
+                            } else if let firstPeer = visiblePeers.first {
+                                model.vobleHub.connect(firstPeer, qr: scannedQR)
                             }
                         } label: {
-                            Label(dashboardText("Pair Android Device", "جفت‌سازی دستگاه اندروید"),
-                                  systemImage: "antenna.radiowaves.left.and.right")
-                                .font(.headline)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
+                            HStack(spacing: 8) {
+                                Spacer(minLength: 0)
+                                Image(systemName: "antenna.radiowaves.left.and.right")
+                                Text(dashboardText("Pair Android Device", "جفت‌سازی دستگاه اندروید"))
+                                Spacer(minLength: 0)
+                            }
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(.blue)
@@ -72,59 +83,78 @@ struct VoBLEPairingView: View {
             }
 
             if let sas = model.voble.pendingSAS {
-                Section(dashboardText("Verify Security Code", "تأیید کد امنیتی")) {
+                Section(dashboardText("Enter Security Code", "ورود کد امنیتی")) {
                     VStack(spacing: 14) {
-                        Text(sas)
-                            .font(.system(size: 36, weight: .bold, design: .monospaced))
+                        Text(dashboardText(
+                            "Enter the 6-digit code shown on your Android phone:",
+                            "کد ۶ رقمی نمایش‌داده‌شده در گوشی اندروید را وارد کنید:"
+                        ))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity)
+
+                        TextField("000000", text: $enteredCode)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.center)
+                            .font(.system(size: 32, weight: .bold, design: .monospaced))
                             .monospacedDigit()
                             .environment(\.layoutDirection, .leftToRight)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                            .padding(.vertical, 10)
+                            .padding(.horizontal, 14)
+                            .background(Color(.secondarySystemGroupedBackground))
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .onChange(of: enteredCode) { _, newValue in
+                                let digits = Self.normalizedDigits(newValue)
+                                let clamped = String(digits.prefix(6))
+                                if clamped != newValue {
+                                    enteredCode = clamped
+                                }
+                                codeMismatch = false
+                            }
+
+                        if codeMismatch {
+                            Text(dashboardText(
+                                "The code does not match. Check the number on Android and try again.",
+                                "کد واردشده مطابقت ندارد. عدد نمایش‌داده‌شده در اندروید را بررسی و دوباره تلاش کنید."
+                            ))
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                                .multilineTextAlignment(.center)
+                        }
+
                         Button {
-                            model.voble.confirmPairing()
+                            let expected = Self.normalizedDigits(sas)
+                            let actual = Self.normalizedDigits(enteredCode)
+                            if !actual.isEmpty && actual == expected {
+                                codeMismatch = false
+                                enteredCode = ""
+                                model.voble.confirmPairing()
+                            } else {
+                                codeMismatch = true
+                            }
                         } label: {
-                            Label(dashboardText("Confirm Pairing", "تأیید جفت‌سازی"), systemImage: "checkmark.shield.fill")
-                                .font(.headline)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
+                            HStack(spacing: 8) {
+                                Spacer(minLength: 0)
+                                Image(systemName: "checkmark.shield.fill")
+                                Text(dashboardText("Confirm Pairing", "تأیید جفت‌سازی"))
+                                Spacer(minLength: 0)
+                            }
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(.green)
+                        .disabled(Self.normalizedDigits(enteredCode).count < 6)
+
                         Button(dashboardText("Cancel", "لغو"), role: .cancel) {
+                            enteredCode = ""
+                            codeMismatch = false
                             model.voble.cancelPairing()
                         }
                     }
-                    .padding(.vertical, 4)
-                }
-            }
-
-            if !visiblePeers.isEmpty && model.vobleHub.pairingState != .ready {
-                Section(dashboardText("Nearby Android Devices", "دستگاه‌های اندروید نزدیک")) {
-                    ForEach(visiblePeers) { peer in
-                        Button {
-                            if let scannedQR, scannedQR.expires <= Date().timeIntervalSince1970 {
-                                qrMessage = QRScanError.invalid.localizedDescription
-                            } else {
-                                model.vobleHub.connect(peer, qr: scannedQR)
-                            }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "smartphone")
-                                    .font(.title3)
-                                    .foregroundStyle(.blue)
-                                Text(peer.name)
-                                    .font(.body.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Spacer()
-                                Image(systemName: "chevron.forward")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .frame(minHeight: 40)
-                        }
-                        .disabled(model.callLifecycleSnapshot.state.representsCall || pairingInProgress)
-                    }
+                    .padding(.vertical, 6)
                 }
             }
 
@@ -272,5 +302,26 @@ struct VoBLEPairingView: View {
         case .failed, .bluetoothUnavailable: .red
         default: .blue
         }
+    }
+
+    private static func normalizedDigits(_ raw: String) -> String {
+        var result = ""
+        for scalar in raw.unicodeScalars {
+            switch scalar.value {
+            case 0x30...0x39:
+                result.append(Character(scalar))
+            case 0x06F0...0x06F9: // Persian digits
+                if let ascii = UnicodeScalar(scalar.value - 0x06F0 + 0x30) {
+                    result.append(Character(ascii))
+                }
+            case 0x0660...0x0669: // Arabic-Indic digits
+                if let ascii = UnicodeScalar(scalar.value - 0x0660 + 0x30) {
+                    result.append(Character(ascii))
+                }
+            default:
+                continue
+            }
+        }
+        return result
     }
 }

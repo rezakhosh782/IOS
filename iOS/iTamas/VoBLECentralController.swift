@@ -33,7 +33,9 @@ enum VoBLEConnectionTimeoutPolicy {
                          systemReconnecting: Bool, awaitingConfirmation: Bool) -> TimeInterval? {
         guard !isBackground, !awaitingConfirmation else { return nil }
         switch state {
-        case .connecting: return systemReconnecting ? 30 : timeout
+        // Never time out a pending BLE reconnect; CoreBluetooth holds the connect
+        // request indefinitely until the Android device returns or the user manually unpairs.
+        case .connecting: return nil
         case .connected, .authenticating: return 20
         default: return nil
         }
@@ -271,6 +273,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
     @Published private(set) var errorMessage: String?
     @Published private(set) var deviceInformation: AndroidAgentMetadata?
     @Published private(set) var bluetoothSignalLevel: Int?
+    @Published private(set) var bluetoothRSSI: Int?
     var currentDeviceName: String? { peripheral?.name }
     var onEvent: ((VoBLEAndroidEvent) -> Void)?
     var onSMS: ((VoBLEAndroidSMS) -> Void)?
@@ -316,6 +319,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
     private var staleUnsubscriptionTimeout: DispatchWorkItem?
     private var discoveryRetries = 0
     private var currentService: CBService?
+    private var serviceDiscoveryRetries = 0
     private var discoveredRequiredCharacteristics = false
     private var pairingSubscribed = false
     private var pairingStarted = false
@@ -708,7 +712,8 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
               radio.poweredOn else { return }
         if let peripheral, peripheral.state == .connected || peripheral.state == .connecting || systemReconnecting {
             if peripheral.state == .connected, state == .connecting {
-                apply(.connected)
+                serviceDiscoveryRetries = 0
+        apply(.connected)
                 peripheral.discoverServices([Self.serviceUUID])
             }
             return
@@ -838,6 +843,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
     private func resetConnection(keepingPeripheral: Bool = false) {
         rssiSamplingTask?.cancel(); rssiSamplingTask = nil
         bluetoothSignalLevel = nil
+        bluetoothRSSI = nil
         staleUnsubscriptionTimeout?.cancel(); staleUnsubscriptionTimeout = nil
         pendingStaleUnsubscriptions.removeAll()
         staleUnsubscriptionPeripheralID = nil
@@ -896,6 +902,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         if state != .ready, previous == .ready {
             rssiSamplingTask?.cancel(); rssiSamplingTask = nil
             bluetoothSignalLevel = nil
+        bluetoothRSSI = nil
         }
         // Release handshake ownership immediately, before failed -> scanning can
         // coalesce in a UI subscriber. A normal poweredOn/scan is not a completion.
@@ -915,14 +922,14 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
                 while !Task.isCancelled {
                     guard let self, self.state == .ready, let peripheral = self.peripheral else { return }
                     peripheral.readRSSI()
-                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 }
             }
             deviceInformationRefreshTask?.cancel()
             deviceInformationRefreshTask = Task { [weak self] in
                 while !Task.isCancelled {
                     let foreground = UIApplication.shared.applicationState == .active
-                    do { try await Task.sleep(for: .seconds(foreground ? 3 : 10)) } catch { return }
+                    do { try await Task.sleep(for: .milliseconds(foreground ? 1500 : 6000)) } catch { return }
                     guard let self, self.state == .ready else { return }
                     // Refresh while iOS grants BLE background execution. Suspension is system controlled.
                     if !CallKitController.shared.managesCurrentCall {
@@ -1416,8 +1423,24 @@ extension VoBLECentralController: @preconcurrency CBPeripheralDelegate {
         guard acceptsCallback(from: peripheral) else { return }
         if let error { apply(.authenticationFailed(error.localizedDescription)); return }
         guard let service = peripheral.services?.first(where: { $0.uuid == Self.serviceUUID }) else {
+            // When Android Bluetooth toggles back ON, iOS can reconnect ~50-200ms before
+            // Android finishes registering the GATT service. Retry discovery instead of
+            // tearing down the link in an infinite reconnect loop.
+            if enabled && !BridgeUserConnection.paused {
+                serviceDiscoveryRetries += 1
+                let delayMs = min(1500, 500 + serviceDiscoveryRetries * 150)
+                Task { @MainActor [weak self, weak peripheral] in
+                    try? await Task.sleep(for: .milliseconds(delayMs))
+                    guard let self, let peripheral, self.enabled, !BridgeUserConnection.paused,
+                          self.acceptsCallback(from: peripheral),
+                          peripheral.state == .connected else { return }
+                    peripheral.discoverServices([Self.serviceUUID])
+                }
+                return
+            }
             apply(.authenticationFailed("No iTamas Bluetooth service found")); return
         }
+        serviceDiscoveryRetries = 0
         currentService = service
         peripheral.discoverCharacteristics(nil, for: service)
     }
@@ -1547,7 +1570,9 @@ extension VoBLECentralController: @preconcurrency CBPeripheralDelegate {
 
     func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
         guard acceptsCallback(from: peripheral), error == nil else { return }
-        let level = BluetoothProximitySignal.level(forRSSI: RSSI.intValue)
+        let rssiValue = RSSI.intValue
+        if bluetoothRSSI != rssiValue { bluetoothRSSI = rssiValue }
+        let level = BluetoothProximitySignal.level(forRSSI: rssiValue)
         if bluetoothSignalLevel != level { bluetoothSignalLevel = level }
     }
 }

@@ -13,6 +13,9 @@ struct BridgeDashboardView: View {
     @AppStorage(SMSVerificationCodeClipboard.enabledKey) private var autoCopySMSCode = true
     @State private var copiedMessageID: String?
     @State private var cachedSIMSlots: [AndroidSIMSlot] = []
+    @AppStorage("itamas.cached_android_name") private var cachedAndroidName = ""
+    @AppStorage("itamas.cached_android_battery_percent") private var cachedBatteryPercent = -1
+    @AppStorage("itamas.cached_android_battery_charging") private var cachedBatteryCharging = false
 
 
     let onCall: (String) -> Void
@@ -31,9 +34,19 @@ struct BridgeDashboardView: View {
     private var canDisconnect: Bool { online || connecting }
     private var bridgeColor: Color { online ? .green : (connecting ? .orange : .secondary) }
     private var androidDeviceName: String {
-        guard let agent else { return dashboardText("Android device", "دستگاه اندروید") }
-        let configuredName = agent.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return configuredName.isEmpty ? dashboardText("Android device", "دستگاه اندروید") : configuredName
+        if let agent {
+            let configuredName = agent.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !configuredName.isEmpty { return configuredName }
+        }
+        if !cachedAndroidName.isEmpty { return cachedAndroidName }
+        return dashboardText("Android device", "دستگاه اندروید")
+    }
+    private var iPhoneDisplayName: String {
+        let raw = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !raw.isEmpty && raw.caseInsensitiveCompare("iPhone") != .orderedSame && raw.caseInsensitiveCompare("iPad") != .orderedSame {
+            return raw
+        }
+        return Self.hardwareModelName() ?? (raw.isEmpty ? "iPhone" : raw)
     }
     private var latestSMS: SMSMessage? {
         model.messages.lazy.filter { !$0.isOutgoing && model.unreadMessageIDs.contains($0.id) }
@@ -72,7 +85,7 @@ struct BridgeDashboardView: View {
             HStack(alignment: .center, spacing: 4) {
                 device("BridgeAndroid", androidDeviceName, "", badge: nil, color: .green)
                 bridgeAnimation
-                device("BridgeiPhone", UIDevice.current.name, "", badge: nil, color: .blue)
+                device("BridgeiPhone", iPhoneDisplayName, "", badge: nil, color: .blue)
 
             }
         }
@@ -98,10 +111,15 @@ struct BridgeDashboardView: View {
 
     @ViewBuilder
     private var androidDeviceCard: some View {
-        if let agent {
-            let battery = model.androidBattery(for: agent.id)
-            let bluetoothLevel = model.vobleHub.session(for: agent.id)?.bluetoothSignalLevel ?? 0
-            HStack(spacing: 12) {
+        if agent != nil || model.vobleHub.hasPairedDevice || !cachedAndroidName.isEmpty {
+            let liveBattery = agent.flatMap { model.androidBattery(for: $0.id) }
+            let effectivePercent: Int? = liveBattery?.percent ?? (cachedBatteryPercent >= 0 ? cachedBatteryPercent : nil)
+            let effectiveCharging: Bool = liveBattery?.charging ?? cachedBatteryCharging
+            let effectiveSymbol: String = liveBattery?.symbol ?? Self.batterySymbol(percent: effectivePercent, charging: effectiveCharging)
+            let bleSession = agent.flatMap { model.vobleHub.session(for: $0.id) }
+            let bluetoothLevel = bleSession?.bluetoothSignalLevel ?? model.voble.bluetoothSignalLevel ?? 0
+            let bluetoothRSSI = bleSession?.bluetoothRSSI ?? model.voble.bluetoothRSSI
+            HStack(spacing: 10) {
                 DashboardIcon(symbol: "smartphone", color: .green)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(androidDeviceName).font(.subheadline.bold())
@@ -109,21 +127,78 @@ struct BridgeDashboardView: View {
                     Text(dashboardText("Android Bluetooth device", "دستگاه بلوتوث اندروید"))
                         .font(.caption2).foregroundStyle(.secondary)
                 }
-                Spacer(minLength: 8)
-                BluetoothSignalBars(level: bluetoothLevel)
+                Spacer(minLength: 6)
+                HStack(spacing: 5) {
+                    BluetoothSignalBars(level: bluetoothLevel)
+                    if let rssi = bluetoothRSSI {
+                        Text("\(rssi) dBm")
+                            .font(.caption2.bold())
+                            .monospacedDigit()
+                            .foregroundStyle(.blue)
+                            .environment(\.layoutDirection, .leftToRight)
+                    }
+                }
                 Label {
-                    Text(battery.map { "\($0.percent)%" + ($0.charging ? " · " + L10n.t("Charging") : "") }
+                    Text(effectivePercent.map { "\($0)%" + (effectiveCharging ? " · " + L10n.t("Charging") : "") }
                         ?? dashboardText("Unavailable", "ناموجود"))
                         .font(.caption.bold()).monospacedDigit()
                         .environment(\.layoutDirection, .leftToRight)
                 } icon: {
-                    Image(systemName: battery?.symbol ?? "battery.0percent")
-                        .foregroundStyle(battery.map { $0.charging ? Color.green : ($0.percent <= 20 ? .red : .secondary) } ?? .secondary)
+                    Image(systemName: effectiveSymbol)
+                        .foregroundStyle(effectivePercent.map { effectiveCharging ? Color.green : ($0 <= 20 ? .red : .secondary) } ?? .secondary)
                 }
                 .labelStyle(.titleAndIcon)
             }
             .bridgeCard()
+            .onAppear { syncCachedAndroidCard() }
+            .onChange(of: agent?.deviceName ?? "") { _ in syncCachedAndroidCard() }
+            .onChange(of: liveBattery?.percent ?? -1) { _ in syncCachedAndroidCard() }
+            .onChange(of: liveBattery?.charging ?? false) { _ in syncCachedAndroidCard() }
         }
+    }
+
+    private func syncCachedAndroidCard() {
+        guard let agent else { return }
+        let name = agent.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty { cachedAndroidName = name }
+        if let battery = model.androidBattery(for: agent.id) {
+            cachedBatteryPercent = battery.percent
+            cachedBatteryCharging = battery.charging
+        }
+    }
+
+    private static func batterySymbol(percent: Int?, charging: Bool) -> String {
+        if charging { return "battery.100percent.bolt" }
+        guard let percent else { return "battery.0percent" }
+        switch percent {
+        case 88...: return "battery.100percent"
+        case 63...: return "battery.75percent"
+        case 38...: return "battery.50percent"
+        case 13...: return "battery.25percent"
+        default: return "battery.0percent"
+        }
+    }
+
+    private static func hardwareModelName() -> String? {
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        let code = withUnsafePointer(to: &systemInfo.machine) {
+            $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(validatingUTF8: $0) }
+        } ?? ""
+        let map: [String: String] = [
+            "iPhone12,1": "iPhone 11", "iPhone12,3": "iPhone 11 Pro", "iPhone12,5": "iPhone 11 Pro Max",
+            "iPhone13,1": "iPhone 12 mini", "iPhone13,2": "iPhone 12", "iPhone13,3": "iPhone 12 Pro", "iPhone13,4": "iPhone 12 Pro Max",
+            "iPhone14,4": "iPhone 13 mini", "iPhone14,5": "iPhone 13", "iPhone14,2": "iPhone 13 Pro", "iPhone14,3": "iPhone 13 Pro Max",
+            "iPhone14,6": "iPhone SE", "iPhone14,7": "iPhone 14", "iPhone14,8": "iPhone 14 Plus",
+            "iPhone15,2": "iPhone 14 Pro", "iPhone15,3": "iPhone 14 Pro Max",
+            "iPhone15,4": "iPhone 15", "iPhone15,5": "iPhone 15 Plus",
+            "iPhone16,1": "iPhone 15 Pro", "iPhone16,2": "iPhone 15 Pro Max",
+            "iPhone17,3": "iPhone 16", "iPhone17,4": "iPhone 16 Plus", "iPhone17,1": "iPhone 16 Pro", "iPhone17,2": "iPhone 16 Pro Max", "iPhone17,5": "iPhone 16e",
+            "iPhone18,3": "iPhone 17", "iPhone18,4": "iPhone 17 Air", "iPhone18,1": "iPhone 17 Pro", "iPhone18,2": "iPhone 17 Pro Max",
+            "iPhone19,3": "iPhone 18", "iPhone19,4": "iPhone 18 Air", "iPhone19,1": "iPhone 18 Pro", "iPhone19,2": "iPhone 18 Pro Max",
+        ]
+        if let mapped = map[code] { return mapped }
+        return code.isEmpty ? nil : code
     }
 
     private var bridgeAnimation: some View {

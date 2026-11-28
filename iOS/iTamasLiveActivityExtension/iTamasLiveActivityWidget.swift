@@ -24,8 +24,16 @@ struct iTamasLiveActivityWidget: Widget {
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     if usesAgentList(state) {
-                        Label(state.agentDeviceName ?? "Android", systemImage: "antenna.radiowaves.left.and.right")
-                            .font(.caption.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Label(state.agentDeviceName ?? "Android", systemImage: "antenna.radiowaves.left.and.right")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                            if state.phase != .offline && state.bluetoothOnline == true {
+                                Text("Bluetooth")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.blue)
+                                    .lineLimit(1)
+                            }
+                        }
                     } else {
                         islandIdentity(for: state)
                     }
@@ -33,17 +41,24 @@ struct iTamasLiveActivityWidget: Widget {
                 DynamicIslandExpandedRegion(.center) {
                     if usesAgentList(state) {
                         if state.bluetoothOnline == true {
-                            Image(systemName: "bluetooth").foregroundStyle(.blue)
+                            BluetoothIcon(color: .blue)
                         }
                     } else {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(idleTitle(state))
                                 .font(.headline)
                                 .lineLimit(1)
-                            Text(activityStatusLine(state, compactBluetooth: true))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(tint(for: state.phase))
-                                .lineLimit(1)
+                            if state.phase == .standby && state.bluetoothOnline == true {
+                                Text("Bluetooth")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.blue)
+                                    .lineLimit(1)
+                            } else {
+                                Text(activityStatusLine(state, compactBluetooth: true))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(state.phase == .offline ? Color.orange : tint(for: state.phase))
+                                    .lineLimit(state.phase == .offline ? 2 : 1)
+                            }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -58,8 +73,16 @@ struct iTamasLiveActivityWidget: Widget {
                 DynamicIslandExpandedRegion(.bottom) {
                     if usesAgentList(state) {
                         VStack(alignment: .leading, spacing: 5) {
-                            cellularDetails(state, compact: true)
-                            bridgeAttentionSummary(state)
+                            if state.phase == .offline {
+                                Text(disconnectedAlertLine())
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.orange)
+                                    .lineLimit(2)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            } else {
+                                cellularDetails(state, compact: true)
+                                bridgeAttentionSummary(state)
+                            }
                         }
                     } else {
                         expandedBottomView(state)
@@ -98,7 +121,7 @@ struct iTamasLiveActivityWidget: Widget {
         } else if state.latestSMSName != nil || state.lastEvent == .sms {
             Image(systemName: "message.fill").foregroundStyle(.green)
         } else if state.phase == .offline {
-            Image(systemName: "wifi.slash").foregroundStyle(.orange)
+            BluetoothSlashedIcon()
         } else {
             compactTrailingView(state)
         }
@@ -152,7 +175,7 @@ struct iTamasLiveActivityWidget: Widget {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(idleTitle(state))
-                        .font(.headline)
+                        .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     if state.phase == .standby {
@@ -296,18 +319,32 @@ struct iTamasLiveActivityWidget: Widget {
         _ state: iTamasCallActivityAttributes.ContentState
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(spacing: 8) {
                 Label(state.agentDeviceName ?? "Android", systemImage: "antenna.radiowaves.left.and.right")
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
-                if state.bluetoothOnline == true { Image(systemName: "bluetooth").foregroundStyle(.blue) }
-                Spacer()
-                if state.bluetoothOnline == true {
-                    bluetoothBars(level: state.bluetoothSignalLevel ?? 0, compact: false)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 6)
+                if state.phase == .offline {
+                    BluetoothSlashedIcon()
+                } else if state.bluetoothOnline == true {
+                    HStack(spacing: 4) {
+                        BluetoothIcon(color: .blue)
+                        bluetoothBars(level: state.bluetoothSignalLevel ?? 0, compact: false)
+                    }
                 }
                 androidBattery(state)
             }
-            cellularDetails(state)
-            bridgeAttentionSummary(state)
+            if state.phase == .offline {
+                Text(disconnectedAlertLine())
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                cellularDetails(state)
+                bridgeAttentionSummary(state)
+            }
         }
         .padding(16)
         .modifier(LockScreenLiveActivityGlass(cornerRadius: 25))
@@ -582,7 +619,13 @@ struct iTamasLiveActivityWidget: Widget {
     ) -> some View {
         if state.phase == .standby {
             VStack(alignment: .trailing, spacing: 2) {
-                signalBars(state: state)
+                HStack(spacing: 5) {
+                    if state.bluetoothOnline == true {
+                        BluetoothIcon(color: .blue)
+                        bluetoothBars(level: state.bluetoothSignalLevel ?? 0, compact: false)
+                    }
+                    signalBars(state: state)
+                }
                 if let signal = state.signalDBM {
                     Text(PresentationLocalizer.t("\(signal) dBm"))
                         .font(.caption2.monospacedDigit())
@@ -770,33 +813,28 @@ struct iTamasLiveActivityWidget: Widget {
             }
             .font(.system(size: 11, weight: .semibold))
         } else if state.phase == .offline {
-            Image(systemName: "wifi.slash").foregroundStyle(.orange)
+            BluetoothSlashedIcon()
         }
     }
 
+    @ViewBuilder
     private func compactSignalView(_ state: iTamasCallActivityAttributes.ContentState) -> some View {
-        let level = min(4, max(0, state.cellularSIMs?.first?.level ?? 0))
-        let second = state.cellularSIMs?.dropFirst().first?.level
-        return VStack(spacing: 1) {
-            Image(systemName: "cellularbars", variableValue: Double(level) / 4)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
-                .fixedSize()
-                .frame(width: 26, height: 16)
-            if let second {
-                HStack(spacing: 1.5) {
-                    ForEach(0..<4, id: \.self) { index in
-                        Circle().fill(Color.white.opacity(index < second ? 1 : 0.25))
-                            .frame(width: 3, height: 3)
-                    }
-                }
-                .frame(width: 18, height: 3)
-            }
+        if state.phase == .offline {
+            BluetoothSlashedIcon()
+                .accessibilityLabel(PresentationLocalizer.t("Offline"))
+        } else {
+            let topLevel = min(4, max(0, state.cellularSIMs?.first?.level ?? 0))
+            let secondLevel = state.cellularSIMs?.dropFirst().first?.level.map { min(4, max(0, $0)) }
+            let assetName = secondLevel.map { "signal_dual_top-\(topLevel)_bottom-\($0)" }
+                ?? "signal_single_\(topLevel)"
+            Image(assetName)
+                .interpolation(.high)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 22, height: 22)
+                .environment(\.layoutDirection, .leftToRight)
+                .accessibilityLabel(PresentationLocalizer.t("Cellular signal"))
         }
-        .frame(width: 26, height: second == nil ? 18 : 21)
-        .fixedSize()
-        .environment(\.layoutDirection, .leftToRight)
-        .accessibilityLabel(PresentationLocalizer.t("Cellular signal"))
     }
 
     private func bridgeEventStrip(_ state: iTamasCallActivityAttributes.ContentState) -> some View {
@@ -988,10 +1026,14 @@ struct iTamasLiveActivityWidget: Widget {
         case .cloudStandby:
             return connectionStatusLine(state, compactBluetooth: compactBluetooth) ?? state.phase.title
         case .offline:
-            return PresentationLocalizer.selectedLanguage == "fa"
-                ? "آیفون به گوشی اندروید متصل نیست"
-                : "iPhone is not connected to Android phone"
+            return disconnectedAlertLine()
         }
+    }
+
+    private func disconnectedAlertLine() -> String {
+        PresentationLocalizer.selectedLanguage == "fa"
+            ? "ارتباط با اندروید قطع شده! مجدد وصل شوید!!"
+            : "Disconnected from Android! Please reconnect!!"
     }
 
     private func tint(
@@ -1079,5 +1121,47 @@ private struct LockScreenLiveActivityGlass: ViewModifier {
             content.background(.ultraThinMaterial,
                 in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         }
+    }
+}
+
+private struct BluetoothSlashedIcon: View {
+    var body: some View {
+        ZStack {
+            Path { path in
+                path.move(to: CGPoint(x: 6, y: 1))
+                path.addLine(to: CGPoint(x: 6, y: 13))
+                path.move(to: CGPoint(x: 6, y: 1))
+                path.addLine(to: CGPoint(x: 10, y: 4.2))
+                path.addLine(to: CGPoint(x: 2.2, y: 9.8))
+                path.move(to: CGPoint(x: 2.2, y: 4.2))
+                path.addLine(to: CGPoint(x: 10, y: 9.8))
+                path.addLine(to: CGPoint(x: 6, y: 13))
+            }
+            .stroke(Color.blue, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+            Path { path in
+                path.move(to: CGPoint(x: 1.5, y: 1.5))
+                path.addLine(to: CGPoint(x: 11.5, y: 12.5))
+            }
+            .stroke(Color.blue, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+        }
+        .frame(width: 13, height: 14)
+    }
+}
+
+private struct BluetoothIcon: View {
+    var color: Color = .blue
+    var body: some View {
+        Path { path in
+            path.move(to: CGPoint(x: 6, y: 1))
+            path.addLine(to: CGPoint(x: 6, y: 13))
+            path.move(to: CGPoint(x: 6, y: 1))
+            path.addLine(to: CGPoint(x: 10, y: 4.2))
+            path.addLine(to: CGPoint(x: 2.2, y: 9.8))
+            path.move(to: CGPoint(x: 2.2, y: 4.2))
+            path.addLine(to: CGPoint(x: 10, y: 9.8))
+            path.addLine(to: CGPoint(x: 6, y: 13))
+        }
+        .stroke(color, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+        .frame(width: 12, height: 14)
     }
 }

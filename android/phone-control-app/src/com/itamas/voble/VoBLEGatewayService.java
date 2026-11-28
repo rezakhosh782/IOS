@@ -296,8 +296,8 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
         // Keep the peripheral recoverable if the adapter reports ON before its
         // advertiser is ready. A fixed capped backoff avoids a hot retry loop
         // while ensuring a later-ready adapter doesn't require reopening iTamas.
-        int exponent = (int) Math.min(4L, attempt - 1L);
-        long delay = Math.min(30_000L, 2000L << exponent);
+        int exponent = (int) Math.min(1L, attempt - 1L);
+        long delay = Math.min(4_000L, 1500L << exponent);
         BridgeLog.info("voble_gatt_advertising_retry_scheduled attempt=" + attempt
                 + " delay_ms=" + delay + " code=" + code);
         mainHandler.postDelayed(advertisingRetry, delay);

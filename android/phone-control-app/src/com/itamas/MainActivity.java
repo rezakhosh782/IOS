@@ -221,6 +221,7 @@ public final class MainActivity extends Activity {
     private boolean startupSetupInFlight;
     private boolean startupSetupCompleted;
     private boolean directSetupPromptedThisLaunch;
+    private final long activityCreatedAtMs = android.os.SystemClock.elapsedRealtime();
     private AlertDialog shizukuStartupDialog;
     private final Runnable startupSetup = () -> {
         if (startupSetupPending) continueStartupSetup();
@@ -2843,6 +2844,13 @@ public final class MainActivity extends Activity {
                 .getBoolean("pairing_in_progress", false);
         if (!directSetupPromptedThisLaunch && !directPairingInProgress
                 && (!shizuku.privilegeConnected() || !shizuku.bridgeRunning())) {
+            // Give the background audio bridge service a 6-second grace period after
+            // launch (e.g. following a Force Stop + Reopen) before prompting the user.
+            if (android.os.SystemClock.elapsedRealtime() - activityCreatedAtMs < 6_000L) {
+                handler.removeCallbacks(startupSetup);
+                handler.postDelayed(startupSetup, 2_000L);
+                return;
+            }
             directSetupPromptedThisLaunch = true;
             startupSetupPending = false;
             startupSetupInFlight = true;

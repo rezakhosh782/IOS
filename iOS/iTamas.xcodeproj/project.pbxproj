@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		F84A00000000000000000003 /* BridgeAssets.xcassets */ = {isa = PBXBuildFile; fileRef = F84A00000000000000000004; };
+		F84B00000000000000000001 /* SignalIcons.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F84B00000000000000000002 /* SignalIcons.xcassets */; };
 		F84A00000000000000000001 /* BridgeDashboardView.swift */ = {isa = PBXBuildFile; fileRef = F84A00000000000000000002; };
 		D0A1F0000000000000000001 /* Vazirmatn-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = D0A1F0000000000000000003 /* Vazirmatn-Regular.ttf */; };
 		D0A1F0000000000000000002 /* Vazirmatn-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = D0A1F0000000000000000004 /* Vazirmatn-Bold.ttf */; };
@@ -199,6 +200,7 @@
 
 /* Begin PBXFileReference section */
 		F84A00000000000000000004 /* BridgeAssets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = BridgeAssets.xcassets; sourceTree = "<group>"; };
+		F84B00000000000000000002 /* SignalIcons.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = SignalIcons.xcassets; sourceTree = "<group>"; };
 		F84A00000000000000000002 /* BridgeDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BridgeDashboardView.swift; sourceTree = "<group>"; };
 		D0A1F0000000000000000003 /* Vazirmatn-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Fonts/Vazirmatn-Regular.ttf; sourceTree = "<group>"; };
 		D0A1F0000000000000000004 /* Vazirmatn-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Fonts/Vazirmatn-Bold.ttf; sourceTree = "<group>"; };
@@ -491,6 +493,7 @@
                 B71100000000000000000002 /* iTamasDeviceWidget.swift */,
 				B10000000000000000000015 /* iTamasLiveActivityWidget.swift */,
 				B10000000000000000000016 /* Info.plist */,
+				F84B00000000000000000002 /* SignalIcons.xcassets */,
 			);
 			path = iTamasLiveActivityExtension;
 			sourceTree = "<group>";
@@ -696,6 +699,7 @@
                 AF0000000000000000000015,
                 AF0000000000000000000014,
                 AF0000000000000000000004,
+				F84B00000000000000000001 /* SignalIcons.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
