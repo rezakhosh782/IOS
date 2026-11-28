@@ -59,6 +59,7 @@ public final class VoBLEGattServer implements AutoCloseable {
     private final VoBLEControlChannel channel;
     private final Map<String, BluetoothDevice> devices = new ConcurrentHashMap<>();
     private final Map<String, Integer> negotiatedMtus = new ConcurrentHashMap<>();
+    private final Map<String, Long> lastPeerActivityAt = new ConcurrentHashMap<>();
     private final Map<String, ArrayDeque<Outbound>> outbound = new ConcurrentHashMap<>();
     private final Set<String> sending = new HashSet<>();
     private final Set<String> audioBatchPeers = new HashSet<>();
@@ -478,6 +479,21 @@ public final class VoBLEGattServer implements AutoCloseable {
                         server.cancelConnection(entry.getValue());
                     }
                     devices.put(id, device);
+                    final long connectedAt = android.os.SystemClock.elapsedRealtime();
+                    lastPeerActivityAt.put(id, connectedAt);
+                    final BluetoothDevice watchPeer = device;
+                    final long watchToken = token;
+                    new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                        synchronized (VoBLEGattServer.this) {
+                            if (!isCurrent(watchToken) || server == null) return;
+                            if (!devices.containsKey(id) || channel.isReady(id)) return;
+                            Long activity = lastPeerActivityAt.get(id);
+                            if (activity != null && activity == connectedAt) {
+                                com.itamas.BridgeLog.info("voble_gatt_idle_unauthenticated_kick");
+                                try { server.cancelConnection(watchPeer); } catch (RuntimeException ignored) { }
+                            }
+                        }
+                    }, 4_500L);
                     // Android can reuse an existing ATT connection without another
                     // onMtuChanged callback. Retain its last negotiated value for
                     // this peer instead of treating a reconnect as MTU 23.
@@ -496,6 +512,7 @@ public final class VoBLEGattServer implements AutoCloseable {
                         com.itamas.BridgeLog.error("voble_gatt_create_bond_failed", bondErr);
                     }
                 } else if (newState == android.bluetooth.BluetoothProfile.STATE_DISCONNECTED) {
+                    lastPeerActivityAt.remove(id);
                     if (devices.remove(id) == null) return;
                     outbound.remove(id);
                     sentFragmentCounts.remove(id);
@@ -558,6 +575,7 @@ public final class VoBLEGattServer implements AutoCloseable {
                         ? BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED : BluetoothGatt.GATT_SUCCESS;
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     String id = device.getAddress();
+                    lastPeerActivityAt.put(id, android.os.SystemClock.elapsedRealtime());
                     // A non-prepared write longer than 20 bytes proves this ATT
                     // link negotiated a larger MTU even if Android omits the MTU
                     // callback after reconnecting an existing iPhone.
@@ -647,6 +665,7 @@ public final class VoBLEGattServer implements AutoCloseable {
                             || Arrays.equals(value, BluetoothGattDescriptor.ENABLE_INDICATION_VALUE);
                     UUID owner = descriptor.getCharacteristic().getUuid();
                     String id = device.getAddress();
+                    lastPeerActivityAt.put(id, android.os.SystemClock.elapsedRealtime());
                     String subscriptionChannel = PAIRING_UUID.equals(owner) ? "pairing"
                             : CONTROL_TX_UUID.equals(owner) ? "control"
                             : AUDIO_DOWNLINK_UUID.equals(owner) ? "audio"

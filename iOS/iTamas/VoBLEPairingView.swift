@@ -258,7 +258,7 @@ struct VoBLEPairingView: View {
                             }
                             .padding(.vertical, 4)
                         }
-                        .disabled(model.callLifecycleSnapshot.state.representsCall || pairingInProgress)
+                        .disabled(model.callLifecycleSnapshot.state.representsCall)
                     }
                 }
             }

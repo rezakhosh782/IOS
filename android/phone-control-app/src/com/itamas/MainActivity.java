@@ -1721,7 +1721,7 @@ public final class MainActivity extends Activity {
         LinearLayout root = pageRoot();
         boolean fa = AppLocalization.isPersian();
         root.addView(pageTitle(AppLocalization.t("Debug Diagnostics"), null));
-        int diagAccent = Color.rgb(101, 148, 221);
+        int diagAccent = Color.rgb(79, 70, 229);
         LinearLayout diagBanner = new LinearLayout(this);
         diagBanner.setOrientation(LinearLayout.HORIZONTAL);
         diagBanner.setGravity(Gravity.CENTER_VERTICAL);
@@ -1898,8 +1898,17 @@ public final class MainActivity extends Activity {
 
     private View settingsPage() {
         LinearLayout root = pageRoot();
-        int[] sectionColors = {BLUE, PRIMARY, Color.rgb(213, 81, 142), Color.rgb(131, 86, 213), CYAN,
-                Color.rgb(224, 146, 55), Color.rgb(101, 148, 221), PRIMARY, Color.rgb(75, 160, 220)};
+        int[] sectionColors = {
+                Color.rgb(37, 99, 235),   // 0: Connections
+                Color.rgb(16, 185, 129),  // 1: Calls & Audio
+                Color.rgb(225, 29, 72),   // 2: Messages
+                Color.rgb(124, 58, 237),  // 3: Agent & Permissions
+                Color.rgb(6, 182, 212),   // 4: App & Support
+                Color.rgb(234, 88, 12),   // 5: System Health
+                Color.rgb(79, 70, 229),   // 6: Diagnostics
+                Color.rgb(13, 148, 136),  // 7: Setup Guide
+                Color.rgb(59, 130, 246)   // 8: App Updates
+        };
         boolean fa = AppLocalization.isPersian();
         if (settingsSection < 0) {
             root.addView(pageTitle(AppLocalization.t("Settings"), null));

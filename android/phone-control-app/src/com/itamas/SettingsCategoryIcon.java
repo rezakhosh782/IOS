@@ -3,97 +3,339 @@ package com.itamas;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.view.View;
 
-/** Settings illustrations with distinct silhouettes and colors. */
+/** Modern gradient squircle icons tailored for each Settings category. */
 public final class SettingsCategoryIcon extends View {
+    private static final String[] DESCRIPTIONS = {
+            "Connections", "Calls and Audio", "Messages",
+            "Agent and Permissions", "App and Support",
+            "System health", "Diagnostics", "Setup guide", "App updates"
+    };
+
+    private static final int[][] GRADIENTS = {
+            {Color.rgb(56, 189, 248), Color.rgb(37, 99, 235)},   // 0: Connections (Sky -> Cobalt)
+            {Color.rgb(52, 211, 153), Color.rgb(5, 150, 105)},   // 1: Calls & Audio (Mint -> Emerald)
+            {Color.rgb(251, 113, 133), Color.rgb(225, 29, 72)},  // 2: Messages (Coral -> Rose)
+            {Color.rgb(167, 139, 250), Color.rgb(109, 40, 217)}, // 3: Agent & Permissions (Lavender -> Violet)
+            {Color.rgb(34, 211, 238), Color.rgb(2, 132, 199)},   // 4: App & Support (Cyan -> Ocean)
+            {Color.rgb(251, 191, 36), Color.rgb(234, 88, 12)},   // 5: System Health (Amber -> Sunset Orange)
+            {Color.rgb(96, 165, 250), Color.rgb(79, 70, 229)},   // 6: Diagnostics (Periwinkle -> Indigo)
+            {Color.rgb(45, 212, 191), Color.rgb(13, 148, 136)},  // 7: Setup Guide (Aqua -> Deep Teal)
+            {Color.rgb(56, 189, 248), Color.rgb(79, 70, 229)}    // 8: App Updates (Sky -> Royal Indigo)
+    };
+
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final int category, color;
+    private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path path = new Path();
+    private final RectF tileRect = new RectF(1.5f, 1.5f, 46.5f, 46.5f);
+    private final RectF arcRect = new RectF();
+    private final int category;
+    private final int startColor;
+    private final int endColor;
+    private LinearGradient tileGradient;
+    private LinearGradient sheenGradient;
 
     public SettingsCategoryIcon(Context context, int category, int color) {
         super(context);
-        this.category = category; this.color = color;
-        setContentDescription(new String[]{"Connections", "Calls and Audio", "Messages",
-                "Agent and Permissions", "App and Support", "System health", "Diagnostics", "Setup guide", "App updates"}[category]);
+        this.category = category;
+        if (category >= 0 && category < GRADIENTS.length) {
+            this.startColor = GRADIENTS[category][0];
+            this.endColor = GRADIENTS[category][1];
+            setContentDescription(DESCRIPTIONS[category]);
+        } else {
+            this.startColor = color;
+            this.endColor = color;
+            setContentDescription("Settings");
+        }
+        borderPaint.setStyle(Paint.Style.STROKE);
+        borderPaint.setStrokeWidth(1.1f);
+        borderPaint.setColor(Color.argb(62, 255, 255, 255));
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        float scale = Math.min(getWidth(), getHeight()) / 48f;
-        canvas.save(); canvas.translate((getWidth() - 48 * scale) / 2, (getHeight() - 48 * scale) / 2);
+        float w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) return;
+        float scale = Math.min(w, h) / 48f;
+        canvas.save();
+        canvas.translate((w - 48f * scale) / 2f, (h - 48f * scale) / 2f);
         canvas.scale(scale, scale);
-        paint.setStyle(Paint.Style.FILL); paint.setColor(color); paint.setAlpha(35);
-        canvas.drawRoundRect(new RectF(1, 1, 47, 47), 15, 15, paint);
-        paint.setAlpha(255); paint.setColor(color); paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeJoin(Paint.Join.ROUND); paint.setStrokeWidth(3);
-        paint.setStyle(Paint.Style.STROKE);
-        Path path = new Path();
-        switch (category) {
-            case 0 -> { // Radio arcs
-                canvas.drawArc(new RectF(11, 13, 37, 36), 222, 96, false, paint);
-                canvas.drawArc(new RectF(16, 20, 32, 35), 222, 96, false, paint);
-                paint.setStyle(Paint.Style.FILL); canvas.drawCircle(24, 34, 3, paint);
-            }
-            case 1 -> { // Handset
-                path.moveTo(16, 12); path.cubicTo(12, 15, 15, 28, 22, 34);
-                path.cubicTo(29, 40, 36, 36, 37, 32); path.lineTo(30, 28);
-                path.lineTo(26, 32); path.cubicTo(22, 29, 20, 27, 18, 23);
-                path.lineTo(22, 19); path.close(); canvas.drawPath(path, paint);
-            }
-            case 2 -> { // Message bubble
-                canvas.drawRoundRect(new RectF(10, 12, 38, 33), 6, 6, paint);
-                path.moveTo(16, 33); path.lineTo(16, 38); path.lineTo(24, 33);
-                canvas.drawPath(path, paint);
-                canvas.drawLine(16, 20, 32, 20, paint);
-                canvas.drawLine(16, 26, 27, 26, paint);
-            }
-            case 3 -> { // Shield
-                path.moveTo(24, 10); path.lineTo(36, 15); path.lineTo(34, 29);
-                path.quadTo(32, 36, 24, 39); path.quadTo(16, 36, 14, 29);
-                path.lineTo(12, 15); path.close(); canvas.drawPath(path, paint);
-                canvas.drawLine(19, 24, 23, 28, paint); canvas.drawLine(23, 28, 30, 20, paint);
-            }
-            case 4 -> { // Information
-                canvas.drawCircle(24, 24, 14, paint);
-                canvas.drawLine(24, 22, 24, 32, paint);
-                paint.setStyle(Paint.Style.FILL); canvas.drawCircle(24, 16, 2, paint);
-            }
-            case 5 -> { // Health pulse
-                canvas.drawRoundRect(new RectF(9, 12, 39, 36), 7, 7, paint);
-                path.moveTo(13, 25); path.lineTo(18, 25); path.lineTo(21, 18);
-                path.lineTo(26, 31); path.lineTo(29, 24); path.lineTo(35, 24);
-                canvas.drawPath(path, paint);
-            }
-            case 6 -> { // Diagnostics: magnifying glass over signal trace
-                canvas.drawCircle(22, 21, 10, paint);
-                canvas.drawLine(29, 29, 37, 37, paint);
-                canvas.drawLine(17, 23, 20, 23, paint);
-                canvas.drawLine(20, 23, 22, 18, paint);
-                canvas.drawLine(22, 18, 25, 25, paint);
-                canvas.drawLine(25, 25, 28, 21, paint);
-            }
-            case 7 -> { // Setup: checked steps
-                canvas.drawRoundRect(new RectF(11, 10, 37, 39), 4, 4, paint);
-                canvas.drawLine(21, 17, 32, 17, paint);
-                canvas.drawLine(21, 25, 32, 25, paint);
-                canvas.drawLine(21, 33, 32, 33, paint);
-                for (int y : new int[]{17, 25, 33}) {
-                    canvas.drawLine(15, y, 16.5f, y + 1.5f, paint);
-                    canvas.drawLine(16.5f, y + 1.5f, 19, y - 2, paint);
-                }
-            }
-            case 8 -> { // App update: down arrow entering a tray
-                canvas.drawArc(new RectF(12, 9, 36, 33), 207, 285, false, paint);
-                canvas.drawLine(24, 16, 24, 31, paint);
-                canvas.drawLine(18, 25, 24, 31, paint);
-                canvas.drawLine(30, 25, 24, 31, paint);
-                canvas.drawLine(13, 37, 35, 37, paint);
-            }
-            default -> { canvas.drawCircle(24, 24, 11, paint); }
 
+        if (tileGradient == null) {
+            tileGradient = new LinearGradient(1.5f, 1.5f, 46.5f, 46.5f,
+                    startColor, endColor, Shader.TileMode.CLAMP);
+            sheenGradient = new LinearGradient(24f, 1.5f, 24f, 28f,
+                    Color.argb(68, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP);
+        }
+
+        // 1. Vibrant gradient squircle background
+        paint.reset();
+        paint.setAntiAlias(true);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setShader(tileGradient);
+        canvas.drawRoundRect(tileRect, 14.5f, 14.5f, paint);
+        paint.setShader(null);
+
+        // 2. Subtle top specular glass sheen + crisp inner highlight border
+        sheenPaint.setStyle(Paint.Style.FILL);
+        sheenPaint.setShader(sheenGradient);
+        canvas.drawRoundRect(tileRect, 14.5f, 14.5f, sheenPaint);
+        canvas.drawRoundRect(tileRect, 14.5f, 14.5f, borderPaint);
+
+        // 3. Modern white vector glyph per section
+        paint.setColor(Color.WHITE);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        path.reset();
+
+        switch (category) {
+            case 0 -> drawConnections(canvas);
+            case 1 -> drawCallsAndAudio(canvas);
+            case 2 -> drawMessages(canvas);
+            case 3 -> drawAgentPermissions(canvas);
+            case 4 -> drawAppSupport(canvas);
+            case 5 -> drawSystemHealth(canvas);
+            case 6 -> drawDiagnostics(canvas);
+            case 7 -> drawSetupGuide(canvas);
+            case 8 -> drawAppUpdates(canvas);
+            default -> {
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(24f, 24f, 8.5f, paint);
+            }
         }
         canvas.restore();
+    }
+
+    /** 0: Connections — Symmetric wireless antenna waves & central transmitter node. */
+    private void drawConnections(Canvas canvas) {
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2.6f);
+        // Outer arcs (left & right)
+        arcRect.set(10.5f, 10.5f, 37.5f, 37.5f);
+        paint.setAlpha(185);
+        canvas.drawArc(arcRect, 140f, 80f, false, paint);
+        canvas.drawArc(arcRect, -40f, 80f, false, paint);
+        // Inner arcs (left & right)
+        arcRect.set(15.5f, 15.5f, 32.5f, 32.5f);
+        paint.setAlpha(245);
+        canvas.drawArc(arcRect, 142f, 76f, false, paint);
+        canvas.drawArc(arcRect, -38f, 76f, false, paint);
+        // Center transmitter node & subtle stand
+        paint.setAlpha(255);
+        paint.setStyle(Paint.Style.FILL);
+        canvas.drawCircle(24f, 23.5f, 3.4f, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2.6f);
+        canvas.drawLine(24f, 27.5f, 24f, 35.5f, paint);
+    }
+
+    /** 1: Calls & Audio — Filled modern handset + live audio wave arcs. */
+    private void drawCallsAndAudio(Canvas canvas) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setAlpha(255);
+        // Smooth filled handset silhouette
+        path.moveTo(17.1f, 21.8f);
+        path.cubicTo(18.6f, 24.8f, 21.0f, 27.2f, 24.0f, 28.7f);
+        path.lineTo(26.3f, 26.4f);
+        path.cubicTo(26.7f, 26.0f, 27.2f, 25.9f, 27.6f, 26.1f);
+        path.cubicTo(28.8f, 26.5f, 30.1f, 26.7f, 31.4f, 26.7f);
+        path.cubicTo(32.1f, 26.7f, 32.6f, 27.2f, 32.6f, 27.9f);
+        path.lineTo(32.6f, 31.7f);
+        path.cubicTo(32.6f, 32.4f, 32.1f, 33.0f, 31.4f, 33.0f);
+        path.cubicTo(21.2f, 33.0f, 12.8f, 24.6f, 12.8f, 14.4f);
+        path.cubicTo(12.8f, 13.7f, 13.4f, 13.2f, 14.1f, 13.2f);
+        path.lineTo(17.9f, 13.2f);
+        path.cubicTo(18.6f, 13.2f, 19.1f, 13.7f, 19.1f, 14.4f);
+        path.cubicTo(19.1f, 15.7f, 19.3f, 17.0f, 19.7f, 18.2f);
+        path.cubicTo(19.9f, 18.6f, 19.8f, 19.1f, 19.4f, 19.5f);
+        path.close();
+        canvas.drawPath(path, paint);
+
+        // Audio waves top-right
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2.4f);
+        arcRect.set(22.5f, 12.5f, 33.5f, 23.5f);
+        paint.setAlpha(245);
+        canvas.drawArc(arcRect, -82f, 74f, false, paint);
+        arcRect.set(20.0f, 9.0f, 37.0f, 26.0f);
+        paint.setAlpha(175);
+        canvas.drawArc(arcRect, -82f, 74f, false, paint);
+    }
+
+    /** 2: Messages — Filled modern speech bubble with smooth tail & 3 message dots. */
+    private void drawMessages(Canvas canvas) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setAlpha(255);
+        arcRect.set(11.5f, 12.0f, 36.5f, 32.0f);
+        canvas.drawRoundRect(arcRect, 9.5f, 9.5f, paint);
+        // Smooth curved speech tail
+        path.moveTo(16.0f, 30.0f);
+        path.lineTo(13.8f, 36.6f);
+        path.quadTo(19.5f, 34.8f, 23.2f, 31.6f);
+        path.close();
+        canvas.drawPath(path, paint);
+        // 3 crisp message dots carved in the tile's accent color
+        paint.setColor(endColor);
+        paint.setAlpha(220);
+        canvas.drawCircle(18.5f, 22.0f, 2.1f, paint);
+        canvas.drawCircle(24.0f, 22.0f, 2.1f, paint);
+        canvas.drawCircle(29.5f, 22.0f, 2.1f, paint);
+    }
+
+    /** 3: Agent & Permissions — Filled security shield with crisp keyhole emblem. */
+    private void drawAgentPermissions(Canvas canvas) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setAlpha(255);
+        path.moveTo(24.0f, 10.5f);
+        path.lineTo(35.2f, 14.8f);
+        path.lineTo(35.2f, 23.2f);
+        path.cubicTo(35.2f, 30.4f, 30.4f, 35.6f, 24.0f, 38.0f);
+        path.cubicTo(17.6f, 35.6f, 12.8f, 30.4f, 12.8f, 23.2f);
+        path.lineTo(12.8f, 14.8f);
+        path.close();
+        canvas.drawPath(path, paint);
+
+        // Crisp checkmark inside the shield in rich violet
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(3.0f);
+        paint.setColor(endColor);
+        paint.setAlpha(235);
+        path.reset();
+        path.moveTo(18.8f, 24.2f);
+        path.lineTo(22.4f, 27.8f);
+        path.lineTo(29.6f, 19.8f);
+        canvas.drawPath(path, paint);
+    }
+
+    /** 4: App & Support — Filled badge with crisp 'i' mark. */
+    private void drawAppSupport(Canvas canvas) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setAlpha(255);
+        canvas.drawCircle(24f, 24f, 12.5f, paint);
+        paint.setColor(endColor);
+        canvas.drawCircle(24f, 18.2f, 1.9f, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(3.0f);
+        canvas.drawLine(24f, 22.8f, 24f, 30.4f, paint);
+    }
+
+    /** 5: System Health — Filled modern heart with crisp ECG pulse waveform. */
+    private void drawSystemHealth(Canvas canvas) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setAlpha(255);
+        path.moveTo(24.0f, 36.2f);
+        path.cubicTo(14.5f, 29.8f, 10.8f, 24.4f, 10.8f, 19.2f);
+        path.cubicTo(10.8f, 14.5f, 14.4f, 11.4f, 18.4f, 11.4f);
+        path.cubicTo(20.9f, 11.4f, 22.9f, 12.7f, 24.0f, 14.6f);
+        path.cubicTo(25.1f, 12.7f, 27.1f, 11.4f, 29.6f, 11.4f);
+        path.cubicTo(33.6f, 11.4f, 37.2f, 14.5f, 37.2f, 19.2f);
+        path.cubicTo(37.2f, 24.4f, 33.5f, 29.8f, 24.0f, 36.2f);
+        path.close();
+        canvas.drawPath(path, paint);
+
+        // ECG pulse line across the heart
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2.4f);
+        paint.setColor(endColor);
+        paint.setAlpha(235);
+        path.reset();
+        path.moveTo(13.6f, 23.0f);
+        path.lineTo(18.6f, 23.0f);
+        path.lineTo(21.2f, 17.8f);
+        path.lineTo(24.6f, 28.0f);
+        path.lineTo(27.4f, 21.6f);
+        path.lineTo(29.4f, 23.0f);
+        path.lineTo(34.4f, 23.0f);
+        canvas.drawPath(path, paint);
+    }
+
+    /** 6: Diagnostics — Sleek diagnostic terminal / logs window with >_ prompt. */
+    private void drawDiagnostics(Canvas canvas) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setAlpha(255);
+        arcRect.set(10.5f, 12.5f, 37.5f, 35.5f);
+        canvas.drawRoundRect(arcRect, 6.2f, 6.2f, paint);
+
+        // Top subtle header divider
+        paint.setColor(endColor);
+        paint.setAlpha(80);
+        canvas.drawRect(10.5f, 17.5f, 37.5f, 18.7f, paint);
+
+        // Prompt chevron '>' and log line '_'
+        paint.setAlpha(240);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2.5f);
+        path.moveTo(15.2f, 22.8f);
+        path.lineTo(19.6f, 26.2f);
+        path.lineTo(15.2f, 29.6f);
+        canvas.drawPath(path, paint);
+        canvas.drawLine(22.8f, 29.6f, 32.0f, 29.6f, paint);
+        paint.setAlpha(155);
+        canvas.drawLine(22.8f, 24.2f, 29.4f, 24.2f, paint);
+    }
+
+    /** 7: Setup Guide — Filled modern checklist card with bold check & steps. */
+    private void drawSetupGuide(Canvas canvas) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setAlpha(255);
+        // Clipboard body
+        arcRect.set(12.5f, 13.0f, 35.5f, 37.5f);
+        canvas.drawRoundRect(arcRect, 5.5f, 5.5f, paint);
+        // Top clip pill
+        arcRect.set(18.5f, 9.8f, 29.5f, 15.2f);
+        canvas.drawRoundRect(arcRect, 2.7f, 2.7f, paint);
+
+        // Step rows inside the clipboard
+        paint.setColor(endColor);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2.3f);
+        // Row 1 check + line
+        path.moveTo(16.2f, 21.2f);
+        path.lineTo(18.0f, 23.0f);
+        path.lineTo(21.2f, 19.4f);
+        canvas.drawPath(path, paint);
+        canvas.drawLine(24.2f, 21.2f, 31.4f, 21.2f, paint);
+        // Row 2 check + line
+        path.reset();
+        path.moveTo(16.2f, 29.4f);
+        path.lineTo(18.0f, 31.2f);
+        path.lineTo(21.2f, 27.6f);
+        canvas.drawPath(path, paint);
+        paint.setAlpha(185);
+        canvas.drawLine(24.2f, 29.4f, 31.4f, 29.4f, paint);
+    }
+
+    /** 8: App Updates — Modern filled cloud with bold download arrow inside. */
+    private void drawAppUpdates(Canvas canvas) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setAlpha(255);
+        // Cloud silhouette (overlapping circles + flat bottom pill)
+        canvas.drawCircle(17.5f, 24.5f, 6.2f, paint);
+        canvas.drawCircle(24.2f, 19.5f, 7.6f, paint);
+        canvas.drawCircle(31.2f, 24.8f, 5.8f, paint);
+        arcRect.set(15.2f, 23.0f, 33.2f, 30.7f);
+        canvas.drawRoundRect(arcRect, 3.8f, 3.8f, paint);
+
+        // Bold downward arrow extending below cloud
+        paint.setColor(endColor);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2.7f);
+        canvas.drawLine(24.0f, 19.5f, 24.0f, 29.2f, paint);
+        path.moveTo(19.8f, 25.4f);
+        path.lineTo(24.0f, 29.6f);
+        path.lineTo(28.2f, 25.4f);
+        canvas.drawPath(path, paint);
+
+        // Clean white tray line under cloud
+        paint.setColor(Color.WHITE);
+        paint.setAlpha(225);
+        paint.setStrokeWidth(2.6f);
+        canvas.drawLine(16.5f, 35.2f, 31.5f, 35.2f, paint);
     }
 }
