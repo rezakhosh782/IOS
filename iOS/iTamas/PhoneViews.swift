@@ -268,12 +268,12 @@ struct DialPadView: View {
         let queryDigits = model.numberInput.filter(\.isNumber)
         guard !queryDigits.isEmpty else { return nil }
         if let exact = model.contacts.contact(for: model.numberInput) {
-            return (exact.name, exact.phoneNumbers.first ?? model.numberInput)
+            return (exact.name, exact.phones.first ?? model.numberInput)
         }
         var bestPrefix: (String, String)?
         var bestContains: (String, String)?
         for contact in model.contacts.contacts {
-            for phone in contact.phoneNumbers {
+            for phone in contact.phones {
                 let norm = phone.filter(\.isNumber)
                 guard !norm.isEmpty else { continue }
                 if norm.hasPrefix(queryDigits) || norm.hasSuffix(queryDigits) {
