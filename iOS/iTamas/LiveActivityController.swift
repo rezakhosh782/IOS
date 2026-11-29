@@ -362,7 +362,8 @@ final class SystemLiveActivityStore: LiveActivityStore {
 
     func update(_ id: String, state: iTamasCallActivityAttributes.ContentState) async {
         guard let activity = Activity<iTamasCallActivityAttributes>.activities.first(where: { $0.id == id })
-            ?? handles[id] else { return }
+            ?? handles[id],
+              activity.activityState == .active || activity.activityState == .stale else { return }
         handles[id] = activity
         VoIPPushController.shared.observeLiveActivity(activity)
         // Guard ActivityKit IPC with a short background task so iOS never suspends
@@ -513,25 +514,41 @@ final class LiveActivityController {
                     if coalesceUpdates, !request.force {
                         let now = Date()
                         let elapsed = now.timeIntervalSince(lastUpdateAt)
-                        let transitioningOffline = selected.state.phase != .offline && request.state.phase == .offline
-                        let criticalChange =
-                            (selected.state.phase == .offline && request.state.phase != .offline)
+                        let phaseChanged = selected.state.phase != request.state.phase
+                            || selected.state.bluetoothOnline != request.state.bluetoothOnline
+                        let criticalChange = phaseChanged
                             || selected.state.missedCallCount != request.state.missedCallCount
                             || selected.state.latestSMSName != request.state.latestSMSName
                             || selected.state.lastEvent != request.state.lastEvent
                             || selected.state.agentPage != request.state.agentPage
-                        let minInterval: TimeInterval = transitioningOffline ? 1.5 : (criticalChange ? 0.0 : 1.2)
-                        if minInterval > 0 && elapsed < minInterval {
-                            let wait = minInterval - elapsed
-                            deferredSyncTask?.cancel()
-                            deferredSyncTask = Task { @MainActor [weak self] in
-                                try? await Task.sleep(for: .seconds(wait))
-                                guard !Task.isCancelled, let self else { return }
-                                self.deferredSyncTask = nil
-                                self.needsSync = true
-                                await self.drain()
-                            }
+                        let meaningfulMetricChange =
+                            selected.state.agentBatteryPercent != request.state.agentBatteryPercent
+                            || selected.state.agentBatteryCharging != request.state.agentBatteryCharging
+                            || selected.state.cellLevels != request.state.cellLevels
+                            || selected.state.cellularSIMs?.map(\.mode) != request.state.cellularSIMs?.map(\.mode)
+                        // In background/terminated wakes, iOS grants a very short execution slice.
+                        // Never defer phase or real battery/signal changes with Task.sleep (which can be suspended),
+                        // and skip RSSI-only noise while backgrounded to preserve Apple's ActivityKit update budget.
+                        if !request.appIsActive && !criticalChange && !meaningfulMetricChange {
                             continue
+                        }
+                        let minInterval: TimeInterval = criticalChange ? 0.0 : (meaningfulMetricChange ? 1.0 : 2.5)
+                        if minInterval > 0 && elapsed < minInterval {
+                            if !request.appIsActive {
+                                // Still deliver meaningful background updates right away instead of risking suspension.
+                                if !meaningfulMetricChange { continue }
+                            } else {
+                                let wait = minInterval - elapsed
+                                deferredSyncTask?.cancel()
+                                deferredSyncTask = Task { @MainActor [weak self] in
+                                    try? await Task.sleep(for: .seconds(wait))
+                                    guard !Task.isCancelled, let self else { return }
+                                    self.deferredSyncTask = nil
+                                    self.needsSync = true
+                                    await self.drain()
+                                }
+                                continue
+                            }
                         }
                     }
                     deferredSyncTask?.cancel()

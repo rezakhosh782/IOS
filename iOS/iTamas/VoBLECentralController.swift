@@ -468,7 +468,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
             let payload = Data(response.detail.utf8)
             if lightweight, let current = deviceInformation {
                 let merged = try AndroidAgentMetadata.mergingMetrics(payload, expectedID: identity, into: current)
-                if merged != current { deviceInformation = merged }
+                if !merged.isVisuallyEquivalent(to: current) { deviceInformation = merged }
             } else {
                 let decoded = try AndroidAgentMetadata.decode(payload, expectedID: identity)
                 if decoded != deviceInformation { deviceInformation = decoded }
@@ -1216,14 +1216,21 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         if let peripheral {
             staleNotifiableCharacteristics.removeAll { $0.0 == peripheral.identifier }
         }
-        guard retry <= 1, let peripheral else {
+        guard retry <= 2, let peripheral else {
             writeBatches.removeAll()
             failAuthentication("Bluetooth write was denied. Turn Bluetooth off and on on both phones, then reconnect.")
             return
         }
         invalidateServices()
         discoveryRetries = retry
-        peripheral.discoverServices(nil)
+        let retryRev = connectionRevision
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(450)) { [weak self, weak peripheral] in
+            guard let self, let peripheral,
+                  self.connectionRevision == retryRev,
+                  self.acceptsCallback(from: peripheral),
+                  peripheral.state == .connected else { return }
+            peripheral.discoverServices([Self.serviceUUID])
+        }
     }
 
     private func handleControlMessage(_ data: Data) {
@@ -1257,6 +1264,9 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
                     direction: body["direction"] as? String ?? "", state: body["state"] as? String ?? "",
                     number: body["number"] as? String ?? "",
                     slotIndex: (body["slot_index"] as? Int).flatMap { $0 >= 0 ? $0 : nil }))
+            } else if envelope.command == "peer_disconnecting" {
+                traceConnectionEvent(phase: "peer_disconnecting", title: "Android Bluetooth turning off")
+                recoverFromStaleReadyConnection(reason: "Android Bluetooth turned off. Waiting to reconnect…")
             } else if envelope.command == "metrics_update" {
                 lastMetricsUpdateAt = Date()
                 consecutiveMetadataFailures = 0
@@ -1264,7 +1274,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
                    let data = try? JSONSerialization.data(withJSONObject: body) {
                     if let current = deviceInformation,
                        let merged = try? AndroidAgentMetadata.mergingMetrics(data, expectedID: identity, into: current) {
-                        if merged != current { deviceInformation = merged }
+                        if !merged.isVisuallyEquivalent(to: current) { deviceInformation = merged }
                     } else if let decoded = try? AndroidAgentMetadata.decode(data, expectedID: identity) {
                         if decoded != deviceInformation { deviceInformation = decoded }
                     }

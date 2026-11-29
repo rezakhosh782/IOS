@@ -284,6 +284,15 @@ extension VoBLERadioController: @preconcurrency CBCentralManagerDelegate {
     }
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral,
                         timestamp: CFAbsoluteTime, isReconnecting: Bool, error: Error?) {
+        let pid = peripheral.identifier.uuidString
+        let err = error?.localizedDescription ?? "none"
+        Task {
+            await AgentVerboseTraceRecorder.shared.recordEvent(
+                source: "ios", category: "ble_lifecycle", phase: "disconnected",
+                title: "BLE didDisconnect",
+                fields: ["peripheral": pid, "is_reconnecting": isReconnecting ? "true" : "false", "error": err]
+            )
+        }
         sessions[peripheral.identifier]?.value?.centralManager(central, didDisconnectPeripheral: peripheral,
             timestamp: timestamp, isReconnecting: isReconnecting, error: error)
     }

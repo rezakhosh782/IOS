@@ -336,6 +336,20 @@ struct AndroidAgentMetadata: Decodable, Equatable, Sendable {
             mobileDataEnabled: metrics.mobileDataEnabled ?? previous.mobileDataEnabled,
             radioSlots: metrics.radioSlots ?? previous.radioSlots)
     }
+
+    func isVisuallyEquivalent(to other: Self) -> Bool {
+        agentID == other.agentID
+            && deviceName == other.deviceName
+            && phoneNumber == other.phoneNumber
+            && agentKind == other.agentKind
+            && airplaneMode == other.airplaneMode
+            && hotspotEnabled == other.hotspotEnabled
+            && mobileDataEnabled == other.mobileDataEnabled
+            && battery?.percent == other.battery?.percent
+            && battery?.charging == other.battery?.charging
+            && simSlots == other.simSlots
+            && radioSlots == other.radioSlots
+    }
 }
 
 private struct AndroidAgentMetrics: Decodable {

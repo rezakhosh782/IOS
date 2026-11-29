@@ -449,7 +449,7 @@ public final class VoBLEGattServer implements AutoCloseable {
                     return;
                 }
                 com.itamas.BridgeLog.info("voble_gatt_service_ready characteristics=" + service.getCharacteristics().size());
-                adoptConnectedGattPeersLocked();
+                adoptConnectedGattPeersLocked(token);
                 advertise(token);
             }
         }
@@ -480,21 +480,7 @@ public final class VoBLEGattServer implements AutoCloseable {
                         server.cancelConnection(entry.getValue());
                     }
                     devices.put(id, device);
-                    final long connectedAt = android.os.SystemClock.elapsedRealtime();
-                    lastPeerActivityAt.put(id, connectedAt);
-                    final BluetoothDevice watchPeer = device;
-                    final long watchToken = token;
-                    new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
-                        synchronized (VoBLEGattServer.this) {
-                            if (!isCurrent(watchToken) || server == null) return;
-                            if (!devices.containsKey(id) || channel.isReady(id)) return;
-                            Long activity = lastPeerActivityAt.get(id);
-                            if (activity != null && activity == connectedAt) {
-                                com.itamas.BridgeLog.info("voble_gatt_idle_unauthenticated_kick");
-                                try { server.cancelConnection(watchPeer); } catch (RuntimeException ignored) { }
-                            }
-                        }
-                    }, 4_500L);
+                    scheduleIdleUnauthenticatedKickLocked(id, device, token);
                     // Android can reuse an existing ATT connection without another
                     // onMtuChanged callback. Retain its last negotiated value for
                     // this peer instead of treating a reconnect as MTU 23.
@@ -718,20 +704,48 @@ public final class VoBLEGattServer implements AutoCloseable {
     }
 
     @SuppressLint("MissingPermission")
+    private void scheduleIdleUnauthenticatedKickLocked(String id, BluetoothDevice device, long watchToken) {
+        final long connectedAt = android.os.SystemClock.elapsedRealtime();
+        lastPeerActivityAt.put(id, connectedAt);
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            synchronized (VoBLEGattServer.this) {
+                if (!isCurrent(watchToken) || server == null) return;
+                if (!devices.containsKey(id) || channel.isReady(id)) return;
+                Long activity = lastPeerActivityAt.get(id);
+                if (activity != null && activity == connectedAt) {
+                    // iOS remained suspended on a pre-toggle link and never started pairing.
+                    // Dropping the connection forces CoreBluetooth to deliver didDisconnect
+                    // and wake the iOS app in background so it immediately reconnects & authenticates.
+                    com.itamas.BridgeLog.info("voble_gatt_idle_unauthenticated_kick");
+                    try { server.cancelConnection(device); } catch (RuntimeException ignored) { }
+                }
+            }
+        }, 2_200L);
+    }
+
+    @SuppressLint("MissingPermission")
     private void ensurePeerRegisteredLocked(BluetoothDevice device) {
+        ensurePeerRegisteredLocked(device, true);
+    }
+
+    @SuppressLint("MissingPermission")
+    private void ensurePeerRegisteredLocked(BluetoothDevice device, boolean recordTraffic) {
         if (device == null) return;
         String id = device.getAddress();
         if (id == null || id.isEmpty()) return;
-        if (!devices.containsKey(id)) {
+        boolean newlyAdopted = !devices.containsKey(id);
+        if (newlyAdopted) {
             devices.put(id, device);
             negotiatedMtus.putIfAbsent(id, 23);
             com.itamas.BridgeLog.info("voble_gatt_peer_adopted");
         }
-        lastPeerActivityAt.put(id, android.os.SystemClock.elapsedRealtime());
+        if (recordTraffic) {
+            lastPeerActivityAt.put(id, android.os.SystemClock.elapsedRealtime());
+        }
     }
 
     @SuppressLint("MissingPermission")
-    private void adoptConnectedGattPeersLocked() {
+    private void adoptConnectedGattPeersLocked(long watchToken) {
         if (!hasBluetoothPermissions()) return;
         try {
             BluetoothManager manager = context.getSystemService(BluetoothManager.class);
@@ -740,7 +754,12 @@ public final class VoBLEGattServer implements AutoCloseable {
             if (connected == null) return;
             for (BluetoothDevice peer : connected) {
                 if (peer != null && peer.getBondState() == BluetoothDevice.BOND_BONDED) {
-                    ensurePeerRegisteredLocked(peer);
+                    String id = peer.getAddress();
+                    boolean alreadyTracked = id != null && devices.containsKey(id);
+                    ensurePeerRegisteredLocked(peer, false);
+                    if (!alreadyTracked && id != null && !id.isEmpty() && !channel.isReady(id)) {
+                        scheduleIdleUnauthenticatedKickLocked(id, peer, watchToken);
+                    }
                 }
             }
         } catch (RuntimeException ignored) { }
@@ -778,6 +797,7 @@ public final class VoBLEGattServer implements AutoCloseable {
         ++generation;
         // Fence callbacks before closing, then retire all ownership ourselves:
         // callbacks from the old server are intentionally ignored after this point.
+        var peerDevices = new java.util.ArrayList<>(devices.values());
         var peers = new java.util.HashSet<>(devices.keySet());
         peers.addAll(channel.disconnectAll());
         BluetoothGattServer previousServer = server;
@@ -802,6 +822,11 @@ public final class VoBLEGattServer implements AutoCloseable {
             com.itamas.BridgeLog.info("voble_gatt_stop_advertising_exception type=" + error.getClass().getSimpleName());
         }
         restoreAdvertisingName();
+        if (previousServer != null && hasBluetoothPermissions()) {
+            for (BluetoothDevice peer : peerDevices) {
+                try { previousServer.cancelConnection(peer); } catch (RuntimeException ignored) { }
+            }
+        }
         try {
             if (previousServer != null) previousServer.close();
         } catch (RuntimeException error) {

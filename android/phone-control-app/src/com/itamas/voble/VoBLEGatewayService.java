@@ -176,7 +176,9 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                 };
                 mainHandler.postDelayed(pendingBluetoothRestart, 450L);
             } else if (state == BluetoothAdapter.STATE_TURNING_OFF || state == BluetoothAdapter.STATE_OFF) {
-                if (state == BluetoothAdapter.STATE_OFF) {
+                if (state == BluetoothAdapter.STATE_TURNING_OFF) {
+                    notifyPeerDisconnectingBeforeClose();
+                } else {
                     BridgeLog.info("voble_bluetooth_off_close_advertising");
                 }
                 if (pendingBluetoothRestart != null) {
@@ -186,7 +188,13 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                 clearAdvertisingRetry();
                 lastPushedMetrics = "";
                 lastPushedMetricsAt = 0L;
-                if (gatt != null) gatt.close();
+                if (state == BluetoothAdapter.STATE_TURNING_OFF) {
+                    mainHandler.postDelayed(() -> {
+                        if (!destroyed && gatt != null) gatt.close();
+                    }, 90L);
+                } else if (gatt != null) {
+                    gatt.close();
+                }
             }
         }
     };
@@ -771,19 +779,62 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                     .put("hotspot_enabled", hotspotState)
                     .put("mobile_data_enabled", com.itamas.ShizukuBridgeManager.isMobileDataEnabled(this))
                     .put("radio_slots", SimSlotJson.radioSlots(this));
-            String serialized = metrics.toString();
+            String fingerprint = metricsFingerprint(metrics, battery);
             long now = android.os.SystemClock.elapsedRealtime();
-            if (serialized.equals(lastPushedMetrics) && now - lastPushedMetricsAt < 25_000L) return;
-            lastPushedMetrics = serialized;
+            if (fingerprint.equals(lastPushedMetrics) && now - lastPushedMetricsAt < 60_000L) return;
+            lastPushedMetrics = fingerprint;
             lastPushedMetricsAt = now;
             sendControl(target.deviceId, target.sessionId, "", 0, "metrics_update", metrics);
+        } catch (Exception ignored) { }
+    }
+
+    /**
+     * Build a stable comparison key that excludes volatile timestamps (battery.observed_at_ms)
+     * and quantizes dBm jitter (6 dBm buckets) so Android only pushes metrics_update on real
+     * user-visible changes instead of flooding iOS ActivityKit every second.
+     */
+    private static String metricsFingerprint(JSONObject metrics, JSONObject battery) {
+        StringBuilder sb = new StringBuilder(128);
+        sb.append(metrics.optString("device_name", "")).append('|');
+        sb.append(metrics.optBoolean("airplane_mode", false)).append('|');
+        sb.append(metrics.opt("hotspot_enabled")).append('|');
+        sb.append(metrics.optBoolean("mobile_data_enabled", false)).append('|');
+        if (battery != null) {
+            sb.append(battery.optInt("percent", -1)).append(':').append(battery.optBoolean("charging", false));
+        }
+        sb.append('|');
+        org.json.JSONArray slots = metrics.optJSONArray("radio_slots");
+        if (slots != null) {
+            for (int i = 0; i < slots.length(); i++) {
+                JSONObject s = slots.optJSONObject(i);
+                if (s == null) continue;
+                int dbm = s.optInt("signal_dbm", 0);
+                int dbmBucket = dbm < 0 ? (dbm / 6) : 0;
+                sb.append(s.optInt("slot_index", i)).append(',')
+                  .append(s.optString("carrier_name", "")).append(',')
+                  .append(s.optInt("signal_level", -1)).append(',')
+                  .append(s.optString("network_mode", "")).append(',')
+                  .append(s.optBoolean("default_data", false)).append(',')
+                  .append(dbmBucket).append(';');
+            }
+        }
+        return sb.toString();
+    }
+
+    private void notifyPeerDisconnectingBeforeClose() {
+        SessionContext target = session;
+        if (target == null || !channel.isReady(target.deviceId)) return;
+        try {
+            sendControl(target.deviceId, target.sessionId, "", 0,
+                    "peer_disconnecting", new JSONObject().put("reason", "bluetooth_off"));
+            BridgeLog.info("voble_peer_disconnecting_sent");
         } catch (Exception ignored) { }
     }
 
     private void triggerInstantMetricsPush() {
         if (destroyed) return;
         if (!instantMetricsPending.compareAndSet(false, true)) return;
-        mainHandler.postDelayed(debouncedMetricsPush, 150L);
+        mainHandler.postDelayed(debouncedMetricsPush, 800L);
     }
 
     private void registerInstantMetricsObservers() {

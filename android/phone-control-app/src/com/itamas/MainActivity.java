@@ -2262,10 +2262,6 @@ public final class MainActivity extends Activity {
 		}
 		root.addView(smsCard, matchWithTop(10));
 		root.addView(smsAssistCard(), matchWithTop(14));
-        TextView historyAccess = secondaryButton(AppLocalization.t("Allow call and SMS history transfer"));
-        historyAccess.setOnClickListener(ignored -> requestPermissions(
-                new String[]{Manifest.permission.READ_CALL_LOG, Manifest.permission.WRITE_CALL_LOG, Manifest.permission.READ_SMS}, OPTIONAL_SMS_REQUEST));
-        root.addView(historyAccess, matchWithTop(10));
 
 
         }
