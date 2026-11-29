@@ -449,6 +449,7 @@ public final class VoBLEGattServer implements AutoCloseable {
                     return;
                 }
                 com.itamas.BridgeLog.info("voble_gatt_service_ready characteristics=" + service.getCharacteristics().size());
+                adoptConnectedGattPeersLocked();
                 advertise(token);
             }
         }
@@ -527,9 +528,12 @@ public final class VoBLEGattServer implements AutoCloseable {
         }
 
         @Override public void onMtuChanged(BluetoothDevice device, int mtu) {
-            if (!isCurrent(token)) return;
-            com.itamas.BridgeLog.info("voble_gatt_mtu mtu=" + mtu);
-            negotiatedMtus.put(device.getAddress(), Math.max(23, mtu));
+            synchronized (VoBLEGattServer.this) {
+                if (!isCurrent(token)) return;
+                ensurePeerRegisteredLocked(device);
+                com.itamas.BridgeLog.info("voble_gatt_mtu mtu=" + mtu);
+                negotiatedMtus.put(device.getAddress(), Math.max(23, mtu));
+            }
         }
 
         @SuppressLint("MissingPermission")
@@ -553,7 +557,9 @@ public final class VoBLEGattServer implements AutoCloseable {
         @Override @SuppressLint("MissingPermission") public void onCharacteristicReadRequest(
                 BluetoothDevice device, int requestId, int offset,
                 BluetoothGattCharacteristic characteristic) {
+            synchronized (VoBLEGattServer.this) {
             if (!isCurrent(token)) return;
+            ensurePeerRegisteredLocked(device);
             if (!ensureBondedOrChallenge(device, requestId, offset, true)) return;
             byte[] value = characteristic.getValue();
             if (value == null) value = new byte[0];
@@ -563,6 +569,7 @@ public final class VoBLEGattServer implements AutoCloseable {
             }
             server.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset,
                     Arrays.copyOfRange(value, offset, value.length));
+            }
         }
 
         @Override @SuppressLint("MissingPermission") public void onCharacteristicWriteRequest(
@@ -570,6 +577,7 @@ public final class VoBLEGattServer implements AutoCloseable {
                 boolean preparedWrite, boolean responseNeeded, int offset, byte[] value) {
             synchronized (VoBLEGattServer.this) {
                 if (!isCurrent(token)) return;
+                ensurePeerRegisteredLocked(device);
                 if (!ensureBondedOrChallenge(device, requestId, offset, responseNeeded)) return;
                 int status = preparedWrite || offset != 0 || value == null
                         ? BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED : BluetoothGatt.GATT_SUCCESS;
@@ -657,6 +665,7 @@ public final class VoBLEGattServer implements AutoCloseable {
                 boolean preparedWrite, boolean responseNeeded, int offset, byte[] value) {
             synchronized (VoBLEGattServer.this) {
                 if (!isCurrent(token)) return;
+                ensurePeerRegisteredLocked(device);
                 if (!ensureBondedOrChallenge(device, requestId, offset, responseNeeded)) return;
                 int status = preparedWrite || offset != 0 || !CCCD_UUID.equals(descriptor.getUuid())
                         ? BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED : BluetoothGatt.GATT_SUCCESS;
@@ -672,7 +681,14 @@ public final class VoBLEGattServer implements AutoCloseable {
                             : DIAGNOSTICS_UUID.equals(owner) ? "diagnostics" : "other";
                     com.itamas.BridgeLog.info("voble_gatt_subscription channel=" + subscriptionChannel
                             + " enabled=" + enabled + " authenticated=" + channel.isReady(id));
-                    if (CONTROL_TX_UUID.equals(owner)) {
+                    if (PAIRING_UUID.equals(owner) && enabled && !channel.isReady(id)) {
+                        // A freshly subscribed unauthenticated peer is starting a clean handshake;
+                        // drop any wedged pre-toggle indication so op=begin responses are never blocked.
+                        ArrayDeque<Outbound> pending = outbound.get(id);
+                        if (pending != null) pending.clear();
+                        sending.remove(id);
+                        sentFragmentCounts.remove(id);
+                    } else if (CONTROL_TX_UUID.equals(owner)) {
                         if (enabled) channel.subscribeControl(id); else channel.unsubscribeControl(id);
                     } else if (AUDIO_DOWNLINK_UUID.equals(owner)) {
                         if (enabled) channel.subscribeAudio(id); else channel.unsubscribeAudio(id);
@@ -699,6 +715,35 @@ public final class VoBLEGattServer implements AutoCloseable {
         } catch (IllegalArgumentException ignored) {
             // Invalid or stale fragments never reach pairing/control dispatch.
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void ensurePeerRegisteredLocked(BluetoothDevice device) {
+        if (device == null) return;
+        String id = device.getAddress();
+        if (id == null || id.isEmpty()) return;
+        if (!devices.containsKey(id)) {
+            devices.put(id, device);
+            negotiatedMtus.putIfAbsent(id, 23);
+            com.itamas.BridgeLog.info("voble_gatt_peer_adopted");
+        }
+        lastPeerActivityAt.put(id, android.os.SystemClock.elapsedRealtime());
+    }
+
+    @SuppressLint("MissingPermission")
+    private void adoptConnectedGattPeersLocked() {
+        if (!hasBluetoothPermissions()) return;
+        try {
+            BluetoothManager manager = context.getSystemService(BluetoothManager.class);
+            if (manager == null) return;
+            List<BluetoothDevice> connected = manager.getConnectedDevices(android.bluetooth.BluetoothProfile.GATT);
+            if (connected == null) return;
+            for (BluetoothDevice peer : connected) {
+                if (peer != null && peer.getBondState() == BluetoothDevice.BOND_BONDED) {
+                    ensurePeerRegisteredLocked(peer);
+                }
+            }
+        } catch (RuntimeException ignored) { }
     }
 
     private void failStart(int code) {

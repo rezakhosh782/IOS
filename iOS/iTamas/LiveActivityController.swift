@@ -73,6 +73,7 @@ struct LiveActivityAgentSnapshot: Equatable {
     let bluetoothOnline: Bool
     let cloudOnline: Bool
     let bluetoothSignalLevel: Int?
+    let bluetoothRSSI: Int?
     let cellLevels: [Int]
     let cellularSIMs: [iTamasCallActivityAttributes.ContentState.CellularSIM]
     let batteryPercent: Int?
@@ -91,6 +92,7 @@ struct LiveActivityAgentSnapshot: Equatable {
         agents: [AndroidAgentPresentation] = [],
         currentID: String? = nil,
         bluetoothSignalLevel: Int? = nil,
+        bluetoothRSSI: Int? = nil,
         cellLevels: [Int] = [],
         cellularSIMs: [iTamasCallActivityAttributes.ContentState.CellularSIM] = [],
         batteryPercentByAgentID: [String: Int] = [:],
@@ -114,6 +116,7 @@ struct LiveActivityAgentSnapshot: Equatable {
         bluetoothOnline = current?.bluetoothOnline == true
         cloudOnline = current?.cloudOnline == true
         self.bluetoothSignalLevel = bluetoothSignalLevel
+        self.bluetoothRSSI = bluetoothRSSI
         batteryPercent = current.flatMap { batteryPercentByAgentID[$0.id] }
         batteryCharging = current.flatMap { batteryChargingByAgentID[$0.id] }
         self.cellLevels = cellLevels
@@ -169,6 +172,8 @@ enum LiveActivityStateBuilder {
                 phase: .offline,
                 startedAt: idleStartedAt,
                     bluetoothSignalLevel: agent?.bluetoothSignalLevel,
+            bluetoothRSSI: agent?.bluetoothRSSI,
+                    bluetoothRSSI: agent?.bluetoothRSSI,
                 agentDeviceName: agent?.deviceName,
                 agentPhoneNumber: agent?.phoneNumber,
                 agentBatteryPercent: agent?.batteryPercent,
@@ -355,7 +360,9 @@ final class SystemLiveActivityStore: LiveActivityStore {
     }
 
     func update(_ id: String, state: iTamasCallActivityAttributes.ContentState) async {
-        guard let activity = handles[id] else { return }
+        guard let activity = Activity<iTamasCallActivityAttributes>.activities.first(where: { $0.id == id })
+            ?? handles[id] else { return }
+        handles[id] = activity
         VoIPPushController.shared.observeLiveActivity(activity)
         // Guard ActivityKit IPC with a short background task so iOS never suspends
         // a background BLE wake mid-update before SpringBoard renders the new state.
@@ -399,15 +406,19 @@ final class LiveActivityController {
         let force: Bool
     }
     private let store: any LiveActivityStore
+    private let coalesceUpdates: Bool
     private var selectedID: String?
     private var desired: Request?
     private var revision = 0
     private var needsSync = false
     private var syncing = false
+    private var lastUpdateAt: Date = .distantPast
+    private var deferredSyncTask: Task<Void, Never>?
     private let idleStartedAt = Date()
     private var enabled = true
 
     init(store: (any LiveActivityStore)? = nil) {
+        self.coalesceUpdates = store == nil
         self.store = store ?? SystemLiveActivityStore()
         self.store.onActivityAdded = { [weak self] in
             guard let self, self.desired != nil || !self.enabled else { return }
@@ -498,6 +509,33 @@ final class LiveActivityController {
                 // Compare actual ActivityKit content, not a cache of our last write:
                 // a remote update or a recovered handle may have changed it.
                 if request.force || selected.state != request.state {
+                    if coalesceUpdates, !request.force {
+                        let now = Date()
+                        let elapsed = now.timeIntervalSince(lastUpdateAt)
+                        let transitioningOffline = selected.state.phase != .offline && request.state.phase == .offline
+                        let criticalChange =
+                            (selected.state.phase == .offline && request.state.phase != .offline)
+                            || selected.state.missedCallCount != request.state.missedCallCount
+                            || selected.state.latestSMSName != request.state.latestSMSName
+                            || selected.state.lastEvent != request.state.lastEvent
+                            || selected.state.agentPage != request.state.agentPage
+                        let minInterval: TimeInterval = transitioningOffline ? 1.5 : (criticalChange ? 0.0 : 1.2)
+                        if minInterval > 0 && elapsed < minInterval {
+                            let wait = minInterval - elapsed
+                            deferredSyncTask?.cancel()
+                            deferredSyncTask = Task { @MainActor [weak self] in
+                                try? await Task.sleep(for: .seconds(wait))
+                                guard !Task.isCancelled, let self else { return }
+                                self.deferredSyncTask = nil
+                                self.needsSync = true
+                                await self.drain()
+                            }
+                            continue
+                        }
+                    }
+                    deferredSyncTask?.cancel()
+                    deferredSyncTask = nil
+                    lastUpdateAt = Date()
                     await store.update(selected.id, state: request.state)
                 }
             } else if request.appIsActive, store.available {

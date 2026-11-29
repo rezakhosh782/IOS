@@ -902,7 +902,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         systemReconnecting = false
         connectionTimeoutTask?.cancel(); connectionTimeoutTask = nil
         if let peripheral {
-            for characteristic in [pairing, controlTX, audioDownlink, diagnostics].compactMap({ $0 }) {
+            for characteristic in [pairing, controlTX, audioDownlink].compactMap({ $0 }) {
                 if !staleNotifiableCharacteristics.contains(where: {
                     $0.0 == peripheral.identifier && $0.1 === characteristic
                 }) {
@@ -939,6 +939,10 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         if case .failed = state { label = "failed" } else { label = String(describing: state) }
         print(String(describing: "[iTamas VoBLE Connection] state=\(label) enabled=\(enabled) waitingDisconnect=\(!reconnectBarrier.permitsConnection)").replacingOccurrences(of: "[\\x{2E80}-\\x{9FFF}\\x{F900}-\\x{FAFF}\\x{20000}-\\x{323AF}]+", with: "[external text]", options: .regularExpression))
 #endif
+        if case let .authenticationFailed(reason) = event {
+            traceConnectionEvent(phase: "auth_failed", title: "VoBLE authentication failed",
+                fields: ["detail": String(reason.prefix(120))], isFailure: true)
+        }
         let message: String?
         if case let .failed(value) = state { message = value } else { message = nil }
         if errorMessage != message { errorMessage = message }
@@ -971,7 +975,8 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
                 while !Task.isCancelled {
                     guard let self, self.state == .ready, let peripheral = self.peripheral else { return }
                     peripheral.readRSSI()
-                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    let foreground = UIApplication.shared.applicationState == .active
+                    do { try await Task.sleep(for: .seconds(foreground ? 3 : 6)) } catch { return }
                 }
             }
             deviceInformationRefreshTask?.cancel()
@@ -1392,7 +1397,7 @@ extension VoBLECentralController: @preconcurrency CBCentralManagerDelegate {
             self.finishStaleUnsubscriptionReset(for: peripheral)
         }
         staleUnsubscriptionTimeout = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(400), execute: timeout)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250), execute: timeout)
     }
 
     private func finishStaleUnsubscriptionReset(for peripheral: CBPeripheral) {
@@ -1401,7 +1406,7 @@ extension VoBLECentralController: @preconcurrency CBCentralManagerDelegate {
               acceptsCallback(from: peripheral) else { return }
         staleUnsubscriptionTimeout?.cancel(); staleUnsubscriptionTimeout = nil
         staleUnsubscriptionPeripheralID = nil
-        peripheral.discoverServices(nil)
+        peripheral.discoverServices([Self.serviceUUID])
     }
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         if reconnectBarrier.finish(peripheral.identifier) { continueAfterCancellation(); return }
@@ -1562,7 +1567,7 @@ extension VoBLECentralController: @preconcurrency CBPeripheralDelegate {
             case Self.controlTXUUID: controlTX = value; peripheral.setNotifyValue(true, for: value)
             case Self.audioUplinkUUID: audioUplink = value
             case Self.audioDownlinkUUID: audioDownlink = value; peripheral.setNotifyValue(true, for: value)
-            case Self.diagnosticsUUID: diagnostics = value; peripheral.setNotifyValue(true, for: value)
+            case Self.diagnosticsUUID: diagnostics = value
             default: break
             }
         }
@@ -1590,8 +1595,21 @@ extension VoBLECentralController: @preconcurrency CBPeripheralDelegate {
         guard VoBLECharacteristicCallbackPolicy.accepts(characteristic,
             current: [pairing, controlTX, audioDownlink, diagnostics]) else { return }
         if let error {
+            // Non-essential characteristics (e.g. diagnostics or audio during idle setup)
+            // must never tear down authentication if iOS had a stale handle after an Android BT toggle.
+            guard characteristic === pairing || characteristic === controlTX else {
+                traceConnectionEvent(phase: "optional_subscribe_ignored",
+                    title: "Ignored optional characteristic subscription error",
+                    fields: errorFields(error))
+                return
+            }
             let value = error as NSError
-            if value.domain == CBATTErrorDomain && value.code == CBATTError.Code.writeNotPermitted.rawValue {
+            if value.domain == CBATTErrorDomain && (
+                value.code == CBATTError.Code.writeNotPermitted.rawValue
+                || value.code == CBATTError.Code.invalidHandle.rawValue
+                || value.code == CBATTError.Code.attributeNotFound.rawValue
+                || value.code == CBATTError.Code.unlikelyError.rawValue
+            ) {
                 recoverFromWritePermissionError(characteristic: characteristic)
             } else if value.domain == CBATTErrorDomain
                         && (value.code == CBATTError.Code.insufficientAuthentication.rawValue

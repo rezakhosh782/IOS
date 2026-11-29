@@ -307,22 +307,6 @@ struct AgentVerboseTraceView: View {
         let _ = presentationLocale
 
         List {
-                Section(L10n.t("iPhone diagnostics")) {
-                    LabeledContent(L10n.t("Bluetooth"), value: String(describing: appModel.voble.state))
-                    LabeledContent(L10n.t("Pairing"), value: String(describing: appModel.vobleHub.pairingState))
-                    LabeledContent(L10n.t("Notifications"), value: notificationStatus)
-                    if let error = appModel.voble.errorMessage, !error.isEmpty {
-                        Text(error).foregroundStyle(.red).textSelection(.enabled)
-                    }
-                    let crashLog = CrashDiagnosticsStore.shared.recent()
-                    if !crashLog.isEmpty {
-                        Text(crashLog).font(.caption.monospaced())
-                            .textSelection(.enabled)
-                    }
-                    Button(L10n.t("Copy diagnostics"), systemImage: "doc.on.doc") {
-                        UIPasteboard.general.string = "Bluetooth: \(appModel.voble.state)\nPairing: \(appModel.vobleHub.pairingState)\nNotifications: \(notificationStatus)\nError: \(appModel.voble.errorMessage ?? "")\n\(crashLog)"
-                    }
-                }
                 Section {
                     Toggle(isOn: Binding(get: { model.enabled }, set: model.setEnabled)) {
                         Label {
@@ -341,7 +325,26 @@ struct AgentVerboseTraceView: View {
                                 .foregroundStyle(model.enabled ? .orange : .secondary)
                         }
                     }
-
+                } header: {
+                    Text(dashboardText("Debug Mode", "حالت دیباگ"))
+                }
+                Section(L10n.t("iPhone diagnostics")) {
+                    LabeledContent(L10n.t("Bluetooth"), value: String(describing: appModel.voble.state))
+                    LabeledContent(L10n.t("Pairing"), value: String(describing: appModel.vobleHub.pairingState))
+                    LabeledContent(L10n.t("Notifications"), value: notificationStatus)
+                    if let error = appModel.voble.errorMessage, !error.isEmpty {
+                        Text(error).foregroundStyle(.red).textSelection(.enabled)
+                    }
+                    let crashLog = CrashDiagnosticsStore.shared.recent()
+                    if !crashLog.isEmpty {
+                        Text(crashLog).font(.caption.monospaced())
+                            .textSelection(.enabled)
+                    }
+                    Button(L10n.t("Copy diagnostics"), systemImage: "doc.on.doc") {
+                        UIPasteboard.general.string = "Bluetooth: \(appModel.voble.state)\nPairing: \(appModel.vobleHub.pairingState)\nNotifications: \(notificationStatus)\nError: \(appModel.voble.errorMessage ?? "")\n\(crashLog)"
+                    }
+                }
+                Section {
                     LabeledContent(L10n.t("The Agent Channel"), value: model.agentState)
                     LabeledContent(L10n.t("Link of machine"), value: L10n.t("\(model.localEntries.count) messages"))
                     LabeledContent(L10n.t("Agent Incidents"), value: L10n.t("\(model.agentEvents.count) messages"))

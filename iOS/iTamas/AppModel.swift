@@ -2047,6 +2047,18 @@ final class AppModel: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshVoBLELiveActivity() }
             .store(in: &cancellables)
+        central.$bluetoothRSSI
+            .dropFirst()
+            .removeDuplicates { previous, current in
+                switch (previous, current) {
+                case (nil, nil): return true
+                case let (a?, b?): return abs(a - b) < 3
+                default: return false
+                }
+            }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshVoBLELiveActivity() }
+            .store(in: &cancellables)
         central.$deviceInformation
             .dropFirst()
             .receive(on: DispatchQueue.main)
@@ -3135,17 +3147,20 @@ final class AppModel: ObservableObject {
             .prefix(3)
             .map { contacts.displayName(for: $0.number) }
         let bluetoothSignalAgentID = current?.id ?? agents.first?.id
-        let bluetoothSignalLevel = bluetoothSignalAgentID.flatMap { agentID in
+        let bluetoothSession = bluetoothSignalAgentID.flatMap { agentID in
             vobleHub.sessions.values.first {
                 $0.central.authenticatedIdentity == agentID
-            }?.central.bluetoothSignalLevel
+            }?.central
         }
+        let bluetoothSignalLevel = bluetoothSession?.bluetoothSignalLevel
+        let bluetoothRSSI = bluetoothSession?.bluetoothRSSI
         return LiveActivityAgentSnapshot(
             agent: current,
             pairedAgentCount: agents.count,
             agents: agents,
             currentID: current?.id,
             bluetoothSignalLevel: bluetoothSignalLevel,
+            bluetoothRSSI: bluetoothRSSI,
             cellLevels: (current ?? agents.first).map { radioSlots(for: $0.id).sorted { ($0.slotIndex ?? 99) < ($1.slotIndex ?? 99) }.prefix(2).map { $0.signalLevel ?? -1 } } ?? [],
             cellularSIMs: (current ?? agents.first).map { agent in
                 radioSlots(for: agent.id).sorted { ($0.slotIndex ?? 99) < ($1.slotIndex ?? 99) }

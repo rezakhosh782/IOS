@@ -107,6 +107,7 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
             Executors.newSingleThreadScheduledExecutor();
     private volatile String lastPushedMetrics = "";
     private volatile long lastPushedMetricsAt = 0L;
+    private volatile boolean destroyed;
     private final AtomicBoolean instantMetricsPending = new AtomicBoolean();
     private final Runnable debouncedMetricsPush = () -> {
         instantMetricsPending.set(false);
@@ -131,7 +132,6 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
     private VoBLEGattServer gatt;
     private VoBLECallController calls;
     private final Object mediaLifecycleLock = new Object();
-    private volatile boolean destroyed;
     private volatile VoBLEMediaSession media;
     private VoBLEMediaSession.Identity mediaIdentity;
     private volatile SessionContext session;
@@ -175,13 +175,17 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                     if (!destroyed) startAdvertisingWithRetry();
                 };
                 mainHandler.postDelayed(pendingBluetoothRestart, 450L);
-            } else if (state == BluetoothAdapter.STATE_OFF) {
-                BridgeLog.info("voble_bluetooth_off_close_advertising");
+            } else if (state == BluetoothAdapter.STATE_TURNING_OFF || state == BluetoothAdapter.STATE_OFF) {
+                if (state == BluetoothAdapter.STATE_OFF) {
+                    BridgeLog.info("voble_bluetooth_off_close_advertising");
+                }
                 if (pendingBluetoothRestart != null) {
                     mainHandler.removeCallbacks(pendingBluetoothRestart);
                     pendingBluetoothRestart = null;
                 }
                 clearAdvertisingRetry();
+                lastPushedMetrics = "";
+                lastPushedMetricsAt = 0L;
                 if (gatt != null) gatt.close();
             }
         }
@@ -811,7 +815,7 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                         }
                     }
                 }
-            } catch (SecurityException | RuntimeException ignored) { }
+            } catch (RuntimeException ignored) { }
         }
     }
 
