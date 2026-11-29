@@ -2017,6 +2017,10 @@ final class AppModel: ObservableObject {
             guard let self, let central else { return }
             self.receiveVoBLESMS(sms, agentID: central.authenticatedIdentity)
         }
+        central.onKeepalive = { [weak self] in
+            guard let self else { return }
+            Task { await self.liveActivity.renewKeepaliveIfNeeded() }
+        }
         central.$state
             .dropFirst()
             .removeDuplicates()

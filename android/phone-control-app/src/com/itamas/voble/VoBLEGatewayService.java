@@ -781,7 +781,7 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                     .put("radio_slots", SimSlotJson.radioSlots(this));
             String fingerprint = metricsFingerprint(metrics, battery);
             long now = android.os.SystemClock.elapsedRealtime();
-            if (fingerprint.equals(lastPushedMetrics) && now - lastPushedMetricsAt < 60_000L) return;
+            if (fingerprint.equals(lastPushedMetrics) && now - lastPushedMetricsAt < 40_000L) return;
             lastPushedMetrics = fingerprint;
             lastPushedMetricsAt = now;
             sendControl(target.deviceId, target.sessionId, "", 0, "metrics_update", metrics);

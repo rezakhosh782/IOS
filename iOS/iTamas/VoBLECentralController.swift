@@ -279,6 +279,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
     var currentDeviceName: String? { peripheral?.name }
     var onEvent: ((VoBLEAndroidEvent) -> Void)?
     var onSMS: ((VoBLEAndroidSMS) -> Void)?
+    var onKeepalive: (() -> Void)?
     var onAudioDownlinkFragment: ((Data) -> Void)?
     var onReadyToSendAudio: (() -> Void)?
     var onDisconnected: (() -> Void)?
@@ -974,22 +975,24 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
             rssiSamplingTask = Task { @MainActor [weak self] in
                 while !Task.isCancelled {
                     guard let self, self.state == .ready, let peripheral = self.peripheral else { return }
-                    peripheral.readRSSI()
                     let foreground = UIApplication.shared.applicationState == .active
-                    do { try await Task.sleep(for: .seconds(foreground ? 3 : 6)) } catch { return }
+                    if foreground {
+                        peripheral.readRSSI()
+                    }
+                    do { try await Task.sleep(for: .seconds(foreground ? 3 : 15)) } catch { return }
                 }
             }
             deviceInformationRefreshTask?.cancel()
             deviceInformationRefreshTask = Task { [weak self] in
                 while !Task.isCancelled {
                     let foreground = UIApplication.shared.applicationState == .active
-                    do { try await Task.sleep(for: .milliseconds(foreground ? 2000 : 5000)) } catch { return }
+                    do { try await Task.sleep(for: .milliseconds(foreground ? 3000 : 20000)) } catch { return }
                     guard let self, self.state == .ready else { return }
-                    // Android pushes instant metrics_update on signal/network/battery changes.
-                    // Skip redundant polling if a fresh push arrived recently, while still
-                    // probing periodically to detect dead links.
+                    // Android pushes instant metrics_update on changes and a keepalive every 40s.
+                    // In background only probe if a keepalive was missed (>50s) to detect dead links
+                    // without burning iOS background budget.
                     let sinceLastPush = Date().timeIntervalSince(self.lastMetricsUpdateAt)
-                    if sinceLastPush < (foreground ? 3.0 : 8.0) { continue }
+                    if sinceLastPush < (foreground ? 4.0 : 50.0) { continue }
                     if !CallKitController.shared.managesCurrentCall {
                         await self.refreshDeviceInformation(preserveCachedUntilResponse: true, lightweight: true)
                     }
@@ -1265,20 +1268,30 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
                     number: body["number"] as? String ?? "",
                     slotIndex: (body["slot_index"] as? Int).flatMap { $0 >= 0 ? $0 : nil }))
             } else if envelope.command == "peer_disconnecting" {
+                radio.extendBackgroundWake(seconds: 5.0)
                 traceConnectionEvent(phase: "peer_disconnecting", title: "Android Bluetooth turning off")
                 recoverFromStaleReadyConnection(reason: "Android Bluetooth turned off. Waiting to reconnect…")
             } else if envelope.command == "metrics_update" {
+                radio.extendBackgroundWake(seconds: 3.0)
                 lastMetricsUpdateAt = Date()
                 consecutiveMetadataFailures = 0
+                var updated = false
                 if let identity = authenticatedIdentity,
                    let data = try? JSONSerialization.data(withJSONObject: body) {
                     if let current = deviceInformation,
                        let merged = try? AndroidAgentMetadata.mergingMetrics(data, expectedID: identity, into: current) {
-                        if !merged.isVisuallyEquivalent(to: current) { deviceInformation = merged }
+                        if !merged.isVisuallyEquivalent(to: current) {
+                            deviceInformation = merged
+                            updated = true
+                        }
                     } else if let decoded = try? AndroidAgentMetadata.decode(data, expectedID: identity) {
-                        if decoded != deviceInformation { deviceInformation = decoded }
+                        if decoded != deviceInformation {
+                            deviceInformation = decoded
+                            updated = true
+                        }
                     }
                 }
+                if !updated { onKeepalive?() }
             } else if envelope.command == "sms_event" {
                 let sentAt = Date(timeIntervalSince1970: Double(timestamp) / 1_000)
                 let transportMS = Int(Date().timeIntervalSince(sentAt) * 1_000)

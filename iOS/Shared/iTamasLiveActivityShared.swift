@@ -197,9 +197,42 @@ struct iTamasCallActivityAttributes: ActivityAttributes {
 }
 
 extension iTamasCallActivityAttributes.ContentState {
-    /// ActivityKit’s stale only indicates that the main app hasn’t committed new content for a while, and it can’t prove that the Agent is offline.
-    /// Module offline is explicitly written to ’.offline’ by the real HTTP probing failure of the main app.
+    /// ActivityKit’s stale flag is set by SpringBoard once `staleDate` passes without a renewal.
+    /// For a pure-Bluetooth standby activity (no active VoWLAN or Cloud route), missing repeated
+    /// heartbeats means the app was terminated/suspended or the BLE link silently dropped — render offline.
     func liveActivityDisplayState(isStale: Bool) -> Self {
+        if isStale, phase == .standby, bluetoothOnline == true,
+           vowlanOnline != true, cloudOnline != true {
+            return Self(
+                callID: "",
+                number: "",
+                displayName: "Agent is offline",
+                phase: .offline,
+                startedAt: startedAt,
+                transport: transport,
+                bluetoothSignalLevel: nil,
+                bluetoothRSSI: nil,
+                agentDeviceName: agentDeviceName,
+                agentPhoneNumber: agentPhoneNumber,
+                agentBatteryPercent: agentBatteryPercent,
+                agentBatteryCharging: agentBatteryCharging,
+                agentKind: agentKind,
+                pairedAgentCount: pairedAgentCount,
+                vowlanOnline: false,
+                bluetoothOnline: false,
+                cloudOnline: false,
+                agents: agents,
+                agentPage: agentPage,
+                cellLevels: cellLevels,
+                cellularSIMs: cellularSIMs,
+                missedCallCount: missedCallCount,
+                latestSMSName: latestSMSName,
+                latestSMSSnippet: latestSMSSnippet,
+                missedCallNames: missedCallNames,
+                lastEvent: lastEvent,
+                languageCode: languageCode
+            )
+        }
         // CallKit exclusively owns in-call UI. Even an activity created by an older
         // build must never render a call phase, timer or hangup button.
         guard phase == .incoming || phase == .active || phase == .held else { return self }

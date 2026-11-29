@@ -86,6 +86,8 @@ final class VoBLERadioController: NSObject, ObservableObject {
     private var lastRecoveryScan = Date.distantPast
     private var lastScanRestart = Date.distantPast
     private var mediaPaused = false
+    private var backgroundWakeTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var backgroundWakeReleaseTask: Task<Void, Never>?
     @Published private(set) var scanning = false
     var poweredOn: Bool { io.poweredOn }
     var manager: CBCentralManager? { io.manager }
@@ -189,6 +191,34 @@ final class VoBLERadioController: NSObject, ObservableObject {
         }
     }
 
+    /// Holds a short UIBackgroundTask so CoreBluetooth background wakes always have enough
+    /// runtime to finish GATT handshake / disconnect handling and commit Live Activity updates.
+    func extendBackgroundWake(seconds: Double = 4.0) {
+        guard UIApplication.shared.applicationState != .active else { return }
+        backgroundWakeReleaseTask?.cancel()
+        if backgroundWakeTaskID == .invalid {
+            backgroundWakeTaskID = UIApplication.shared.beginBackgroundTask(withName: "iTamas.BLEBackgroundWake") { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.endBackgroundWake()
+                }
+            }
+        }
+        backgroundWakeReleaseTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.endBackgroundWake()
+        }
+    }
+
+    private func endBackgroundWake() {
+        backgroundWakeReleaseTask?.cancel()
+        backgroundWakeReleaseTask = nil
+        if backgroundWakeTaskID != .invalid {
+            UIApplication.shared.endBackgroundTask(backgroundWakeTaskID)
+            backgroundWakeTaskID = .invalid
+        }
+    }
+
     private func trace(_ phase: String, detail: String = "", fields: [String: String] = [:]) {
         Task { await AgentVerboseTraceRecorder.shared.recordEvent(
             source: "ios", category: "voble-radio", phase: phase,
@@ -212,6 +242,7 @@ extension VoBLERadioController: @preconcurrency CBCentralManagerDelegate {
         if central.state == .poweredOn { onPoweredOn?() }
     }
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+        extendBackgroundWake(seconds: 6.0)
         enabled = true
         let peripherals = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
         let summary = peripherals.map { "\($0.identifier.uuidString):state=\($0.state.rawValue)" }.joined(separator: ";")
@@ -248,6 +279,7 @@ extension VoBLERadioController: @preconcurrency CBCentralManagerDelegate {
             advertisementData: advertisementData, rssi: RSSI)
     }
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        extendBackgroundWake(seconds: 6.0)
         let pid = peripheral.identifier.uuidString
         Task {
             await AgentVerboseTraceRecorder.shared.recordEvent(
@@ -271,6 +303,7 @@ extension VoBLERadioController: @preconcurrency CBCentralManagerDelegate {
         sessions[peripheral.identifier]?.value?.centralManager(central, didFailToConnect: peripheral, error: error)
     }
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        extendBackgroundWake(seconds: 5.0)
         let pid = peripheral.identifier.uuidString
         let err = error?.localizedDescription ?? "none"
         Task {
@@ -284,6 +317,7 @@ extension VoBLERadioController: @preconcurrency CBCentralManagerDelegate {
     }
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral,
                         timestamp: CFAbsoluteTime, isReconnecting: Bool, error: Error?) {
+        extendBackgroundWake(seconds: 5.0)
         let pid = peripheral.identifier.uuidString
         let err = error?.localizedDescription ?? "none"
         Task {

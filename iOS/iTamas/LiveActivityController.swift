@@ -340,11 +340,22 @@ final class SystemLiveActivityStore: LiveActivityStore {
         }
     }
 
+    static func staleDate(for state: iTamasCallActivityAttributes.ContentState, from now: Date = Date()) -> Date? {
+        guard state.phase == .standby,
+              state.bluetoothOnline == true,
+              state.vowlanOnline != true,
+              state.cloudOnline != true else { return nil }
+        // Android sends a keepalive every 40s; 105s (~2.5x margin) prevents false flickers
+        // while ensuring SpringBoard automatically marks Dynamic Island offline if the app
+        // was swiped away in Recent Apps or stops receiving BLE wakes.
+        return now.addingTimeInterval(105)
+    }
+
     func create(_ state: iTamasCallActivityAttributes.ContentState) throws -> String {
         let attributes = iTamasCallActivityAttributes(moduleName: "iTamas")
         let content = ActivityContent(
             state: state,
-            staleDate: nil,
+            staleDate: Self.staleDate(for: state),
             relevanceScore: Self.relevanceScore(for: state)
         )
         let pushType = LiveActivityCreationPolicy.pushType(localModeEnabled: !CloudModePreference.isEnabled())
@@ -383,7 +394,7 @@ final class SystemLiveActivityStore: LiveActivityStore {
         }
         await activity.update(ActivityContent(
             state: state,
-            staleDate: nil,
+            staleDate: Self.staleDate(for: state),
             relevanceScore: Self.relevanceScore(for: state)
         ))
     }
@@ -473,6 +484,82 @@ final class LiveActivityController {
             agent: agent,
             appIsActive: appIsActive
         )
+    }
+
+    /// Slides `staleDate` forward when Android's periodic BLE keepalive arrives, even if
+    /// visible battery/signal values have not changed since the last update.
+    func renewKeepaliveIfNeeded() async {
+        guard enabled, coalesceUpdates, let request = desired,
+              request.state.phase == .standby,
+              request.state.bluetoothOnline == true,
+              request.state.vowlanOnline != true,
+              request.state.cloudOnline != true else { return }
+        guard Date().timeIntervalSince(lastUpdateAt) >= 35.0 else { return }
+        desired = Request(state: request.state, appIsActive: request.appIsActive, force: true)
+        revision &+= 1
+        needsSync = true
+        await drain()
+    }
+
+    /// Best-effort synchronous-bounded update when the user swipes the app away from Recent Apps.
+    /// If BLE was connected, shorten staleDate to 20s so an OS background relaunch stays seamless,
+    /// while a permanent user force-quit flips Dynamic Island to Offline in 20s instead of freezing.
+    nonisolated static func prepareForTermination(bluetoothReady: Bool) {
+        let active = Activity<iTamasCallActivityAttributes>.activities.filter {
+            $0.activityState == .active || $0.activityState == .stale
+        }
+        guard !active.isEmpty else { return }
+        let sem = DispatchSemaphore(value: 0)
+        Task.detached(priority: .userInitiated) {
+            for activity in active {
+                let current = activity.content.state
+                guard current.vowlanOnline != true, current.cloudOnline != true else { continue }
+                if bluetoothReady && current.phase == .standby && current.bluetoothOnline == true {
+                    await activity.update(ActivityContent(
+                        state: current,
+                        staleDate: Date().addingTimeInterval(20),
+                        relevanceScore: 60.0
+                    ))
+                } else if current.phase != .offline {
+                    let offline = iTamasCallActivityAttributes.ContentState(
+                        callID: "",
+                        number: "",
+                        displayName: "Agent is offline",
+                        phase: .offline,
+                        startedAt: current.startedAt,
+                        transport: current.transport,
+                        bluetoothSignalLevel: nil,
+                        bluetoothRSSI: nil,
+                        agentDeviceName: current.agentDeviceName,
+                        agentPhoneNumber: current.agentPhoneNumber,
+                        agentBatteryPercent: current.agentBatteryPercent,
+                        agentBatteryCharging: current.agentBatteryCharging,
+                        agentKind: current.agentKind,
+                        pairedAgentCount: current.pairedAgentCount,
+                        vowlanOnline: false,
+                        bluetoothOnline: false,
+                        cloudOnline: false,
+                        agents: current.agents,
+                        agentPage: current.agentPage,
+                        cellLevels: current.cellLevels,
+                        cellularSIMs: current.cellularSIMs,
+                        missedCallCount: current.missedCallCount,
+                        latestSMSName: current.latestSMSName,
+                        latestSMSSnippet: current.latestSMSSnippet,
+                        missedCallNames: current.missedCallNames,
+                        lastEvent: current.lastEvent,
+                        languageCode: current.languageCode
+                    )
+                    await activity.update(ActivityContent(
+                        state: offline,
+                        staleDate: nil,
+                        relevanceScore: 50.0
+                    ))
+                }
+            }
+            sem.signal()
+        }
+        _ = sem.wait(timeout: .now() + .milliseconds(350))
     }
 
     func stop() async {

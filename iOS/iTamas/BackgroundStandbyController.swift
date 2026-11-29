@@ -235,11 +235,14 @@ final class iTamasNotificationDelegate: NSObject, UIApplicationDelegate, @precon
     }
 
     func applicationWillTerminate(_ application: UIApplication) {
+        let bluetoothReady = iTamasIPadApp.productionModel.voble.state == .ready
+        LiveActivityController.prepareForTermination(bluetoothReady: bluetoothReady)
         Task {
             await AgentVerboseTraceRecorder.shared.recordEvent(
                 source: "ios", category: "ble_lifecycle", phase: "terminate",
                 title: "App applicationWillTerminate",
-                fields: ["app_state": String(application.applicationState.rawValue)]
+                fields: ["app_state": String(application.applicationState.rawValue),
+                         "bluetooth_ready": String(bluetoothReady)]
             )
         }
     }
