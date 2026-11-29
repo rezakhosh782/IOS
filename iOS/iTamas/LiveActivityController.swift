@@ -164,16 +164,16 @@ enum LiveActivityStateBuilder {
         // A global/previous-device flag must not contradict the device rows.
         let localOnline = agent.map { $0.vowlanOnline || $0.bluetoothOnline } ?? moduleOnline
         let relayOnline = agent?.cloudOnline ?? cloudOnline
+        let languageCode = L10n.effectiveLanguage.rawValue
         guard localOnline || relayOnline else {
-            return .init(
+            return iTamasCallActivityAttributes.ContentState(
                 callID: "",
                 number: "",
                 displayName: "Agent is offline",
                 phase: .offline,
                 startedAt: idleStartedAt,
-                    bluetoothSignalLevel: agent?.bluetoothSignalLevel,
-            bluetoothRSSI: agent?.bluetoothRSSI,
-                    bluetoothRSSI: agent?.bluetoothRSSI,
+                bluetoothSignalLevel: agent?.bluetoothSignalLevel,
+                bluetoothRSSI: agent?.bluetoothRSSI,
                 agentDeviceName: agent?.deviceName,
                 agentPhoneNumber: agent?.phoneNumber,
                 agentBatteryPercent: agent?.batteryPercent,
@@ -187,18 +187,18 @@ enum LiveActivityStateBuilder {
                 agentPage: agent?.page,
                 cellLevels: agent?.cellLevels,
                 cellularSIMs: agent?.cellularSIMs,
-            missedCallCount: agent?.missedCallCount,
+                missedCallCount: agent?.missedCallCount,
                 latestSMSName: agent?.latestSMSName,
                 latestSMSSnippet: agent?.latestSMSSnippet,
                 missedCallNames: agent?.missedCallNames,
                 lastEvent: agent?.lastEvent,
-                languageCode: L10n.effectiveLanguage.rawValue
+                languageCode: languageCode
             )
         }
         // Calls are managed exclusively by CallKit; the Live Activity is an Agent-status
         // surface only. Never publish incoming/active/held phases or call action buttons.
         let cloudOnly = relayOnline && !localOnline
-        return .init(
+        return iTamasCallActivityAttributes.ContentState(
             callID: "",
             number: "",
             displayName: cloudOnly ? "Public network relay is connected" : "Wait for the agent to call.",
@@ -206,6 +206,7 @@ enum LiveActivityStateBuilder {
             startedAt: idleStartedAt,
             transport: cloudOnly ? .cloud : transport,
             bluetoothSignalLevel: agent?.bluetoothSignalLevel,
+            bluetoothRSSI: agent?.bluetoothRSSI,
             signalDBM: radio?.signalDBM,
             operatorName: radio?.operatorName,
             networkMode: radio?.networkMode,
@@ -230,7 +231,7 @@ enum LiveActivityStateBuilder {
             latestSMSSnippet: agent?.latestSMSSnippet,
             missedCallNames: agent?.missedCallNames,
             lastEvent: agent?.lastEvent,
-            languageCode: L10n.effectiveLanguage.rawValue
+            languageCode: languageCode
         )
     }
 }
