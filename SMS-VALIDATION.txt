@@ -1,0 +1,17 @@
+SMS sending diagnosis and changes — 2026-11-18
+
+Log review (log2[1](9).txt):
+- At 22:55:36.822 Android received the authenticated `sms_send` command from VoBLE.
+- At 22:55:36.868 the root sender returned an unconfirmed result. iTamas stopped before trying Shizuku or the app's callback-confirmed SmsManager path. The response was successfully queued over BLE, so transport from iPhone to Android and the error response both worked.
+- The log intentionally omits the root helper's exact result. The previous root launch protocol also could not distinguish a root command that never started from one that started but lost its result.
+- AirSIM attempts later SMS routes after a failed root attempt. iTamas keeps the stricter duplicate-send guard, so this revision permits fallback only when root execution is proven not to have started or another sender reports a pre-dispatch failure.
+
+Changes:
+- RootSmsMain writes a start marker before attempting SMS. If `su`/`app_process` never enters the helper, the parent labels that as a pre-dispatch failure and proceeds to Shizuku or the app SmsManager sender. If the helper started but returned no final result, iTamas still blocks retries to avoid sending a possible duplicate.
+- Failures before process launch are now marked as safe preparation failures; failures after launch with no result remain ambiguous.
+- SMS route failure logs now record only a sanitized failure class, not the destination or message.
+
+Validation:
+- The source has not been compiled into an APK or tested on the handset.
+- Gradle 8.9 could not be downloaded in this build environment, so the local compile did not run.
+- Do not retry a message that showed the prior unconfirmed error until checking the recipient thread, since its delivery status is unknown.
