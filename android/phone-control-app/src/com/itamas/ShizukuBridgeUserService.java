@@ -1367,43 +1367,140 @@ public final class ShizukuBridgeUserService extends Binder {
         return apnValue;
     }
 
-    private String listApns(int subscription) throws Exception {
-        String active;
+    private static final String[] APN_COLUMNS = {
+            "_id", "name", "apn", "proxy", "port", "user", "password", "server", "mmsc",
+            "mmsproxy", "mmsport", "mcc", "mnc", "numeric", "authtype", "type", "protocol",
+            "roaming_protocol", "carrier_enabled", "bearer", "mvno_type", "mvno_match_data"
+    };
+
+    private String queryPreferredApnInProcess(int subscription) {
         try {
-            String selected = runCommand(new String[]{"content", "query", "--uri",
-                    "content://telephony/carriers/preferapn/subId/" + subscription, "--projection", "_id:apn"});
-            active = carrierField(selected, "apn");
-        } catch (Exception unavailable) {
-            networkDiagnostic("apn", "preferred_query_failed", unavailable);
-            active = "";
+            android.content.ContentResolver resolver = shellContext().getContentResolver();
+            Uri uri = Uri.parse("content://telephony/carriers/preferapn/subId/" + subscription);
+            try (android.database.Cursor cursor = resolver.query(uri, new String[]{"_id", "apn"}, null, null, null)) {
+                if (cursor == null) return null;
+                if (cursor.moveToFirst()) {
+                    int idx = cursor.getColumnIndex("apn");
+                    String val = idx >= 0 ? cursor.getString(idx) : "";
+                    return val == null ? "" : val.trim();
+                }
+                return "";
+            }
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private List<JSONObject> queryApnEntriesInProcess(Uri uri, String selection) {
+        try {
+            android.content.ContentResolver resolver = shellContext().getContentResolver();
+            try (android.database.Cursor cursor = resolver.query(uri, APN_COLUMNS, selection, null, null)) {
+                if (cursor == null) return null;
+                List<JSONObject> list = new ArrayList<>();
+                while (cursor.moveToNext()) {
+                    JSONObject item = apnJSONObjectFromCursor(cursor);
+                    if (!item.optString("apn", "").isEmpty()) {
+                        list.add(item);
+                    }
+                }
+                return list;
+            }
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static JSONObject apnJSONObjectFromCursor(android.database.Cursor cursor) throws Exception {
+        JSONObject value = new JSONObject();
+        int idIdx = cursor.getColumnIndex("_id");
+        String idStr = idIdx >= 0 ? cursor.getString(idIdx) : "";
+        value.put("id", idStr == null ? "" : idStr.trim());
+        for (int i = 1; i < APN_COLUMNS.length; i++) {
+            String field = APN_COLUMNS[i];
+            int idx = cursor.getColumnIndex(field);
+            String raw = idx >= 0 ? cursor.getString(idx) : "";
+            String entry = (raw == null || "NULL".equals(raw.trim())) ? "" : raw.trim();
+            if ("carrier_enabled".equals(field)) {
+                value.put(field, "1".equals(entry) || "true".equalsIgnoreCase(entry));
+            } else {
+                value.put(field, entry);
+            }
+        }
+        return value;
+    }
+
+    private String listApns(int subscription) throws Exception {
+        // Fast in-process ContentResolver path first (sub-20ms, works reliably even in Doze/screen-off).
+        String active = queryPreferredApnInProcess(subscription);
+        if (active == null) {
+            try {
+                String selected = runCommand(new String[]{"content", "query", "--uri",
+                        "content://telephony/carriers/preferapn/subId/" + subscription, "--projection", "_id:apn"});
+                active = carrierField(selected, "apn");
+            } catch (Exception unavailable) {
+                networkDiagnostic("apn", "preferred_query_failed", unavailable);
+                active = "";
+            }
         }
         var profiles = new java.util.LinkedHashSet<String>();
         var entries = new JSONArray();
         if (!active.isEmpty()) profiles.add(active);
         boolean found = false;
-        String projection = "_id:name:apn:proxy:port:user:password:server:mmsc:mmsproxy:mmsport:mcc:mnc:numeric:authtype:type:protocol:roaming_protocol:carrier_enabled:bearer:mvno_type:mvno_match_data";
-        try {
-            String rows = runCommand(new String[]{"content", "query", "--uri",
-                    "content://telephony/carriers/sim_apn_list/filtered/subId/" + subscription,
-                    "--projection", projection});
-            for (String row : rows.split("\\r?\\n")) {
-                String apn = carrierField(row, "apn");
-                if (!apn.isEmpty()) {
-                    profiles.add(apn);
-                    entries.put(apnJSONObject(row));
+
+        List<JSONObject> directFiltered = queryApnEntriesInProcess(
+                Uri.parse("content://telephony/carriers/sim_apn_list/filtered/subId/" + subscription), null);
+        if (directFiltered != null && !directFiltered.isEmpty()) {
+            for (JSONObject obj : directFiltered) {
+                profiles.add(obj.optString("apn", ""));
+                entries.put(obj);
+            }
+            found = true;
+        }
+        if (!found) {
+            String numeric = "";
+            try {
+                String op = shellTelephony(subscription).getSimOperator();
+                if (op != null && op.matches("[0-9]{5,6}")) numeric = op;
+            } catch (Exception ignored) { }
+            if (!numeric.isEmpty()) {
+                List<JSONObject> directAll = queryApnEntriesInProcess(
+                        Uri.parse("content://telephony/carriers"), "numeric='" + numeric + "'");
+                if (directAll != null && !directAll.isEmpty()) {
+                    for (JSONObject obj : directAll) {
+                        profiles.add(obj.optString("apn", ""));
+                        entries.put(obj);
+                    }
                     found = true;
                 }
             }
-        } catch (Exception unavailable) { networkDiagnostic("apn", "filtered_query_failed", unavailable); }
+        }
+
+        // CLI fallback only if in-process ContentResolver returned nothing or was denied.
         if (!found) {
-            String numeric = shellTelephony(subscription).getSimOperator();
-            if (numeric == null || !numeric.matches("[0-9]{5,6}")) throw new IOException("SIM operator unavailable");
-            String rows = runCommand(new String[]{"content", "query", "--uri", "content://telephony/carriers",
-                    "--projection", projection, "--where", "numeric='" + numeric + "'"});
-            if (rows.contains("Exception") || rows.contains("Error")) throw new IOException("Android denied APN access");
-            for (String row : rows.split("\\r?\\n")) {
-                String apn = carrierField(row, "apn");
-                if (!apn.isEmpty()) { profiles.add(apn); entries.put(apnJSONObject(row)); }
+            String projection = String.join(":", APN_COLUMNS);
+            try {
+                String rows = runCommand(new String[]{"content", "query", "--uri",
+                        "content://telephony/carriers/sim_apn_list/filtered/subId/" + subscription,
+                        "--projection", projection});
+                for (String row : rows.split("\\r?\\n")) {
+                    String apn = carrierField(row, "apn");
+                    if (!apn.isEmpty()) {
+                        profiles.add(apn);
+                        entries.put(apnJSONObject(row));
+                        found = true;
+                    }
+                }
+            } catch (Exception unavailable) { networkDiagnostic("apn", "filtered_query_failed", unavailable); }
+            if (!found) {
+                String numeric = shellTelephony(subscription).getSimOperator();
+                if (numeric == null || !numeric.matches("[0-9]{5,6}")) throw new IOException("SIM operator unavailable");
+                String rows = runCommand(new String[]{"content", "query", "--uri", "content://telephony/carriers",
+                        "--projection", projection, "--where", "numeric='" + numeric + "'"});
+                if (rows.contains("Exception") || rows.contains("Error")) throw new IOException("Android denied APN access");
+                for (String row : rows.split("\\r?\\n")) {
+                    String apn = carrierField(row, "apn");
+                    if (!apn.isEmpty()) { profiles.add(apn); entries.put(apnJSONObject(row)); }
+                }
             }
         }
         networkDiagnostic("apn", "list_verified_count_" + profiles.size(), null);
@@ -1470,7 +1567,7 @@ public final class ShizukuBridgeUserService extends Binder {
                 output.append(line);
             }
         }
-        long timeoutSec = (command.length > 0 && "cmd".equals(command[0])) ? 10L : 3L;
+        long timeoutSec = (command.length > 0 && ("cmd".equals(command[0]) || "content".equals(command[0]))) ? 10L : 3L;
         if (!process.waitFor(timeoutSec, TimeUnit.SECONDS)) {
             process.destroyForcibly();
             throw new IOException("privileged command timed out");

@@ -88,7 +88,7 @@ struct iTamasLiveActivityWidget: Widget {
             } compactTrailing: {
                 compactSignalView(state)
             } minimal: {
-                Color.clear.frame(width: 1, height: 1)
+                minimalSignalView(state)
             }
             .widgetURL(iTamasWidgetDestination.status.url())
             .keylineTint(LiveActivityConnectionMark.resolve(state).color)
@@ -824,6 +824,30 @@ struct iTamasLiveActivityWidget: Widget {
             .frame(width: 22, height: 22)
             .environment(\.layoutDirection, .leftToRight)
             .accessibilityLabel(PresentationLocalizer.t(state.phase == .offline ? "Offline" : "Cellular signal"))
+    }
+
+    @ViewBuilder
+    private func minimalSignalView(_ state: iTamasCallActivityAttributes.ContentState) -> some View {
+        if state.phase == .offline {
+            BluetoothSlashedIcon()
+                .frame(width: 18, height: 18)
+                .accessibilityLabel(PresentationLocalizer.t("Offline"))
+        } else {
+            let isDual = (state.cellularSIMs?.count ?? 0) >= 2
+            let topLevel = min(4, max(0, state.cellularSIMs?.first?.level ?? 0))
+            let secondLevel: Int? = isDual
+                ? min(4, max(0, state.cellularSIMs?.dropFirst().first?.level ?? 0))
+                : nil
+            let assetName = secondLevel.map { "signal_dual_top-\(topLevel)_bottom-\($0)" }
+                ?? "signal_single_\(topLevel)"
+            Image(assetName)
+                .interpolation(.high)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 18, height: 18)
+                .environment(\.layoutDirection, .leftToRight)
+                .accessibilityLabel(PresentationLocalizer.t("Cellular signal"))
+        }
     }
 
     private func bridgeEventStrip(_ state: iTamasCallActivityAttributes.ContentState) -> some View {

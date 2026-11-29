@@ -619,6 +619,7 @@ struct iTamasSettingsView: View {
     @AppStorage(LiveActivityVisibilityPreference.key) private var liveActivityEnabled = true
     @AppStorage(SMSVerificationCodeClipboard.enabledKey) private var autoCopySMSCode = true
     @AppStorage(UnknownSendersPreference.filterKey) private var filterUnknownSenders = false
+    @AppStorage(AgentVerboseTraceRecorder.preferenceKey) private var debugModeEnabled = false
     @AppStorage(IPhoneSMSNotificationSound.preferenceKey, store: IPhoneSMSNotificationSound.sharedDefaults)
     private var smsNotificationSound = IPhoneSMSNotificationSound.defaultValue
     @AppStorage(FeedbackUploader.descriptionKey) private var feedbackDescription = ""
@@ -928,6 +929,18 @@ struct iTamasSettingsView: View {
 
                 bridgeSettingsGroup("More settings", "تنظیمات بیشتر") {
                     bridgeSettingsLink(.preferences, dashboardText("Appearance and language", "ظاهر و زبان"), "paintpalette", .indigo)
+                    Divider().padding(.leading, 42)
+                    Toggle(isOn: Binding(get: { debugModeEnabled }, set: { enabled in
+                        debugModeEnabled = enabled
+                        Task { await AgentVerboseTraceRecorder.shared.setEnabled(enabled) }
+                    })) {
+                        bridgeSettingsRow(
+                            dashboardText("Debug Mode", "حالت دیباگ"),
+                            "ant.fill",
+                            debugModeEnabled ? .orange : .secondary,
+                            detail: dashboardText("Off by default for better performance", "خاموش برای جلوگیری از کندی")
+                        ) { EmptyView() }
+                    }
                     Divider().padding(.leading, 42)
                     bridgeSettingsLink(.logs, dashboardText("Diagnostics", "عیب‌یابی"), "questionmark.circle", .blue)
                     Divider().padding(.leading, 42)

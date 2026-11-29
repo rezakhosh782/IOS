@@ -20,7 +20,7 @@ final class VoBLEDeviceSession {
 
 enum VoBLEAutoReconnectPolicy {
     static func delay(forAttempt attempt: Int) -> TimeInterval {
-        attempt <= 1 ? 0.3 : 1.0
+        attempt <= 1 ? 0.2 : (attempt <= 3 ? 0.5 : 1.0)
     }
 
     static func shouldReconnect(
@@ -128,12 +128,11 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
             guard let self else { return }
             self.enabled = true
             if self.selectedPeripheralID == nil { self.selectedPeripheralID = id }
-            // Always adopt OS-restored peripherals and immediately reconnect if powered on.
+            // Prepare and start the session so VoBLERadioController.adoptRestored()
+            // can hand the live OS-restored CBPeripheral straight to willRestoreState
+            // without a competing connect() cancelling the restored link.
             let session = self.prepare(peripheralID: id)
             session.central.start()
-            if self.radio.poweredOn {
-                self.attemptReconnect(id)
-            }
         }
     }
     var selected: VoBLEDeviceSession { selectedPeripheralID.flatMap { sessions[$0] } ?? placeholder }
@@ -234,7 +233,7 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
         selectedPeripheralID = peer.id
         value.central.start()
         value.central.authorizeScannedQR(qr, peripheralID: peer.id)
-        value.central.connect(peer)
+        value.central.connect(peer, forceReconnect: true)
     }
     func forget(agentID: String) async throws {
         guard let pair = sessions.first(where: {
@@ -383,8 +382,16 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
         Task { await AgentVerboseTraceRecorder.shared.recordEvent(source: "ios", category: "voble",
             phase: "discovered_peer_routing", title: "Bluetooth Discovery Target Match",
             fields: ["known_peer": String(known), "selected_peer": String(selected)]) }
+        if let existingState = sessions[peer.id]?.central.state {
+            switch existingState {
+            case .connecting, .connected, .authenticating, .ready:
+                return
+            default:
+                break
+            }
+        }
         guard enabled, !pending.contains(where: { $0.id == peer.id }),
-              sessions[peer.id]?.central.state != .ready, handshake != peer.id else { return }
+              handshake != peer.id else { return }
         if !known {
             // If the user just authorized this peripheral via AccessorySetupKit,
             // connect directly via session.central (never via self.connect, which
@@ -418,8 +425,15 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
             nextHandshake()
             return
         }
-        handshake = peer.id
         let value = prepare(peripheralID: peer.id)
+        switch value.central.state {
+        case .connecting, .connected, .authenticating, .ready:
+            nextHandshake()
+            return
+        default:
+            break
+        }
+        handshake = peer.id
         value.central.start()
         if let expected = recoveryCandidates[peer.id] {
             guard expected == recoveryAgentID else {

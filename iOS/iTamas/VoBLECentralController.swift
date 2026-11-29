@@ -348,6 +348,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
     private var deviceInformationRequestInFlight = false
     private var consecutiveMetadataFailures = 0
     private var deviceInformationRefreshTask: Task<Void, Never>?
+    private var lastMetricsUpdateAt: Date = .distantPast
     private var rssiSamplingTask: Task<Void, Never>?
     private var applicationIsBackground = UIApplication.shared.applicationState == .background
     private var systemReconnecting = false
@@ -440,12 +441,12 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         connect(selected, restored: false)
     }
 
-    func connect(_ peer: VoBLEDiscoveredPeer) {
+    func connect(_ peer: VoBLEDiscoveredPeer, forceReconnect: Bool = false) {
         addressRecoveryIdentity = nil
         guard enabled, targetPeripheralID == nil || targetPeripheralID == peer.id,
               let selected = radio.peripheral(peer.id) else { return }
         explicitPairingPeripheral = peer.id
-        connect(selected, restored: false, forceReconnect: true)
+        connect(selected, restored: false, forceReconnect: forceReconnect)
     }
 
     func refreshDeviceInformation(preserveCachedUntilResponse: Bool = true, lightweight: Bool = false) async {
@@ -486,7 +487,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
             if state == .ready, sessionID == session {
                 consecutiveMetadataFailures += 1
                 let linkLost = peripheral == nil || peripheral?.state != .connected
-                if linkLost || consecutiveMetadataFailures >= 2 {
+                if linkLost || consecutiveMetadataFailures >= 3 {
                     recoverFromStaleReadyConnection(reason: "Bluetooth connection lost. Reconnecting…")
                 }
             }
@@ -642,7 +643,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
             title: "Android network command", fields: safeFields)
         do {
             let reply = try await send(command: command, callID: "", generation: 0, fields: fields,
-                timeout: .seconds(command == "hotspot_set" ? 30 : 15))
+                timeout: .seconds(command == "hotspot_set" ? 30 : (command == "apn" ? 20 : 15)))
             guard reply.success else {
                 let bridgeState = reply.detail.contains("Direct ADB bridge disconnected") ? "adb_disconnected"
                     : reply.detail.contains("SecurityException") ? "permission_denied" : "android_rejected"
@@ -895,6 +896,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         pendingStaleUnsubscriptions.removeAll()
         staleUnsubscriptionPeripheralID = nil
         deviceInformationRefreshTask?.cancel(); deviceInformationRefreshTask = nil
+        lastMetricsUpdateAt = .distantPast
         connectionRevision &+= 1
         pairingTask?.cancel(); pairingTask = nil; queuedPairingMessages = 0
         systemReconnecting = false
@@ -976,9 +978,13 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
             deviceInformationRefreshTask = Task { [weak self] in
                 while !Task.isCancelled {
                     let foreground = UIApplication.shared.applicationState == .active
-                    do { try await Task.sleep(for: .milliseconds(foreground ? 1200 : 3000)) } catch { return }
+                    do { try await Task.sleep(for: .milliseconds(foreground ? 2000 : 5000)) } catch { return }
                     guard let self, self.state == .ready else { return }
-                    // Refresh while iOS grants BLE background execution. Suspension is system controlled.
+                    // Android pushes instant metrics_update on signal/network/battery changes.
+                    // Skip redundant polling if a fresh push arrived recently, while still
+                    // probing periodically to detect dead links.
+                    let sinceLastPush = Date().timeIntervalSince(self.lastMetricsUpdateAt)
+                    if sinceLastPush < (foreground ? 3.0 : 8.0) { continue }
                     if !CallKitController.shared.managesCurrentCall {
                         await self.refreshDeviceInformation(preserveCachedUntilResponse: true, lightweight: true)
                     }
@@ -1247,6 +1253,8 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
                     number: body["number"] as? String ?? "",
                     slotIndex: (body["slot_index"] as? Int).flatMap { $0 >= 0 ? $0 : nil }))
             } else if envelope.command == "metrics_update" {
+                lastMetricsUpdateAt = Date()
+                consecutiveMetadataFailures = 0
                 if let identity = authenticatedIdentity,
                    let data = try? JSONSerialization.data(withJSONObject: body) {
                     if let current = deviceInformation,

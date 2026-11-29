@@ -99,11 +99,29 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
     private final ExecutorService controlQueue = Executors.newSingleThreadExecutor();
     // Provider snapshots can take seconds. Keep them off the live call-control queue.
     private final ExecutorService historyQueue = Executors.newSingleThreadExecutor();
+    // Privileged network/APN/hotspot/USSD commands can take seconds on screen-off/Doze.
+    // Never block the live BLE controlQueue so metrics, calls, and SMS never stall.
+    private final ExecutorService networkQueue = Executors.newSingleThreadExecutor();
     private final ExecutorService mediaQueue = Executors.newSingleThreadExecutor();
     private final java.util.concurrent.ScheduledExecutorService metricsPushScheduler =
             Executors.newSingleThreadScheduledExecutor();
     private volatile String lastPushedMetrics = "";
     private volatile long lastPushedMetricsAt = 0L;
+    private final AtomicBoolean instantMetricsPending = new AtomicBoolean();
+    private final Runnable debouncedMetricsPush = () -> {
+        instantMetricsPending.set(false);
+        if (destroyed) return;
+        try { controlQueue.execute(this::pushLiveMetricsTick); }
+        catch (java.util.concurrent.RejectedExecutionException ignored) { }
+    };
+    private final java.util.List<android.util.Pair<android.telephony.TelephonyManager, Object>> telephonyCallbacks =
+            new java.util.ArrayList<>();
+    private final BroadcastReceiver metricsEventReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (destroyed || intent == null) return;
+            triggerInstantMetricsPush();
+        }
+    };
     private final VoBLEControlChannel channel = new VoBLEControlChannel();
     private final AtomicLong generations = new AtomicLong();
     private final Map<String, Long> callGenerations = new ConcurrentHashMap<>();
@@ -221,8 +239,12 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
         super.onCreate();
         instance = this;
         metricsPushScheduler.scheduleWithFixedDelay(
-                () -> controlQueue.execute(this::pushLiveMetricsTick),
-                1500, 1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+                () -> {
+                    if (destroyed) return;
+                    try { controlQueue.execute(this::pushLiveMetricsTick); }
+                    catch (java.util.concurrent.RejectedExecutionException ignored) { }
+                },
+                1500, 3000, java.util.concurrent.TimeUnit.MILLISECONDS);
         START_GATE.created(this);
         createNotificationChannel();
         Notification notification = new Notification.Builder(this, CHANNEL_ID)
@@ -260,6 +282,7 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
         } catch (RuntimeException error) {
             BridgeLog.error("voble_bluetooth_receiver_register_failed", error);
         }
+        registerInstantMetricsObservers();
         if (!gatt.start()) {
             boolean hasBluetoothPermissions = gatt.hasBluetoothPermissions();
             BridgeLog.info(hasBluetoothPermissions
@@ -479,128 +502,63 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
             }
             VoBLECallController.Result result;
             boolean revokeAfterResponse = false;
+            if ("airplane_set".equals(action) || "network_set".equals(action) || "apn".equals(action)
+                    || "ussd".equals(action) || "hotspot_set".equals(action) || "mobile_data_set".equals(action)
+                    || "hotspot_config_get".equals(action) || "hotspot_config_set".equals(action)
+                    || "data_sim".equals(action)) {
+                networkQueue.execute(() -> {
+                    VoBLECallController.Result reply = executeAsyncNetworkAction(action, body);
+                    BridgeLog.info("voble_control_result command=" + action + " generation=" + envelope.generation()
+                            + " success=" + reply.success() + " code=" + reply.code());
+                    try {
+                        controlQueue.execute(() -> {
+                            SessionContext current = session;
+                            if (destroyed || !channel.isReady(deviceId) || current == null
+                                    || !current.deviceId.equals(deviceId)
+                                    || !Arrays.equals(current.sessionId, envelope.sessionId())) return;
+                            try {
+                                sendControl(deviceId, envelope.sessionId(), envelope.callId(), envelope.generation(),
+                                        "response", new JSONObject().put("request_id", requestId)
+                                                .put("ok", reply.success()).put("code", reply.code())
+                                                .put("detail", reply.detail()));
+                            } catch (Exception error) {
+                                BridgeLog.error("voble_network_response_failed", error);
+                            }
+                            if (reply.success() && !"apn".equals(action) && !"ussd".equals(action)
+                                    && !"hotspot_config_get".equals(action) && !"hotspot_config_set".equals(action)) {
+                                triggerInstantMetricsPush();
+                            }
+                        });
+                    } catch (java.util.concurrent.RejectedExecutionException ignored) { }
+                });
+                return;
+            }
             if ("local_mode_status".equals(action) || "local_mode_set".equals(action)) {
                 PureLocalModeRuntime runtime = PureLocalModeRuntime.get(this);
                 PureLocalModeCoordinator.Status status = "local_mode_status".equals(action)
                         ? runtime.status() : runtime.apply(PureLocalModeWire.command(body), "ble:" + identity);
                 result = VoBLECallController.Result.success(PureLocalModeWire.status(status).toString());
-            } else if ("airplane_set".equals(action)) {
+            } else if ("record_seen".equals(action)) {
                 try {
-                    boolean enabled = body.getBoolean("enabled");
-                    if (airplaneMode() != enabled) com.itamas.ShizukuBridgeManager.setAirplaneMode(this, enabled);
-                    result = VoBLECallController.Result.success("ok");
-                } catch (Exception unavailable) {
-                    result = VoBLECallController.Result.failure("airplane_unavailable",
-                            unavailable.getMessage() == null ? "Android airplane mode could not be changed" : unavailable.getMessage());
-                }
-            } else if ("network_set".equals(action) || "apn".equals(action)) {
-                try {
-                    int sub = body.getInt("subscription");
-                    if (sub < 0) throw new IllegalArgumentException("SIM unavailable");
-                    String response;
-                    if ("network_set".equals(action)) {
-                        String requestedMode = body.getString("mode");
-                        response = com.itamas.ShizukuBridgeManager.changeNetworkMode(this, sub, requestedMode);
-                        SimSlotJson.recordPreferredMode(sub, requestedMode);
-                    } else {
-                        response = com.itamas.ShizukuBridgeManager.changeApn(this, sub, body.optString("value", ""));
-                    }
-                    result = VoBLECallController.Result.success(response);
-                } catch (Exception unavailable) {
-                    result = VoBLECallController.Result.failure("network_unavailable",
-                            unavailable.getMessage() == null ? "Android network settings unavailable" : unavailable.getMessage());
-                }
-            } else if ("ussd".equals(action)) {
-                try {
-                    int sub = body.optInt("subscription", -1);
-                    String code = body.optString("value", "").trim();
-                    if (code.isEmpty()) throw new IllegalArgumentException("Empty USSD code");
-                    android.telephony.TelephonyManager tm = getSystemService(android.telephony.TelephonyManager.class);
-                    if (tm == null) throw new IllegalStateException("Telephony unavailable");
-                    if (sub >= 0) tm = tm.createForSubscriptionId(sub);
-                    final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
-                    final java.util.concurrent.atomic.AtomicReference<String> replyRef = new java.util.concurrent.atomic.AtomicReference<>("");
-                    final java.util.concurrent.atomic.AtomicReference<String> errRef = new java.util.concurrent.atomic.AtomicReference<>(null);
-                    tm.sendUssdRequest(code, new android.telephony.TelephonyManager.UssdResponseCallback() {
-                        @Override public void onReceiveUssdResponse(android.telephony.TelephonyManager telephonyManager, String request, CharSequence response) {
-                            replyRef.set(response == null ? "" : response.toString());
-                            latch.countDown();
-                        }
-                        @Override public void onReceiveUssdResponseFailed(android.telephony.TelephonyManager telephonyManager, String request, int failureCode) {
-                            errRef.set("USSD failed (code " + failureCode + ")");
-                            latch.countDown();
-                        }
-                    }, new android.os.Handler(android.os.Looper.getMainLooper()));
-                    boolean done = latch.await(15, java.util.concurrent.TimeUnit.SECONDS);
-                    if (!done) {
-                        result = VoBLECallController.Result.failure("ussd_timeout", "USSD request timed out");
-                    } else if (errRef.get() != null) {
-                        result = VoBLECallController.Result.failure("ussd_failed", errRef.get());
-                    } else {
-                        result = VoBLECallController.Result.success(replyRef.get());
-                    }
-                } catch (Exception unavailable) {
-                    result = VoBLECallController.Result.failure("ussd_unavailable",
-                            unavailable.getMessage() == null ? "USSD failed" : unavailable.getMessage());
-                }
-            } else if ("hotspot_set".equals(action)) {
-                try {
-                    String payload = com.itamas.ShizukuBridgeManager.setHotspot(this, body.getBoolean("enabled"));
-                    result = VoBLECallController.Result.success(payload);
-                } catch (Exception unavailable) {
-                    result = VoBLECallController.Result.failure("hotspot_unavailable",
-                            unavailable.getMessage() == null ? "Android hotspot could not be changed" : unavailable.getMessage());
-                }
-            } else if ("mobile_data_set".equals(action)) {
-                try {
-                    com.itamas.ShizukuBridgeManager.setMobileData(this, body.getBoolean("enabled"));
-                    result = VoBLECallController.Result.success("ok");
-                } catch (Exception unavailable) {
-                    result = VoBLECallController.Result.failure("mobile_data_unavailable",
-                            unavailable.getMessage() == null ? "Android mobile data could not be changed" : unavailable.getMessage());
-                }
-            } else if ("hotspot_config_get".equals(action)) {
-                try {
-                    result = VoBLECallController.Result.success(com.itamas.ShizukuBridgeManager.getHotspotConfig(this));
-                } catch (Exception unavailable) {
-                    result = VoBLECallController.Result.failure("hotspot_config_unavailable",
-                            unavailable.getMessage() == null ? "Android hotspot settings unavailable" : unavailable.getMessage());
-                }
-            } else if ("hotspot_config_set".equals(action)) {
-                try {
-                    String updated = com.itamas.ShizukuBridgeManager.setHotspotConfig(this, body.getString("config"));
-                    result = VoBLECallController.Result.success(updated);
-                } catch (Exception unavailable) {
-                    result = VoBLECallController.Result.failure("hotspot_config_failed",
-                            unavailable.getMessage() == null ? "Android hotspot settings could not be saved" : unavailable.getMessage());
-                }
-            } else if ("data_sim".equals(action) || "record_seen".equals(action)) {
-                try {
-                    if ("data_sim".equals(action)) {
-                        int sub = body.getInt("subscription");
-                        com.itamas.ShizukuBridgeManager.changeDataSIM(this, sub);
-                    } else {
-                        boolean sms = body.getBoolean("sms");
-                        long stamp = body.getLong("time");
-                        String number = body.getString("number");
-                        android.net.Uri uri = sms ? android.provider.Telephony.Sms.CONTENT_URI : android.provider.CallLog.Calls.CONTENT_URI;
-                        String where = sms ? "type=1 AND address=? AND body=? AND date BETWEEN ? AND ?" : "number=? AND type=3 AND date BETWEEN ? AND ?";
-                        String low = Long.toString(stamp - 5000), high = Long.toString(stamp + 5000);
-                        String[] args = sms ? new String[]{number, body.getString("text"), low, high} : new String[]{number, low, high};
-                        try (android.database.Cursor cursor = getContentResolver().query(uri, new String[]{"_id"}, where, args, null)) {
-                            if (cursor == null || cursor.getCount() != 1 || !cursor.moveToFirst()) throw new IllegalStateException("No unique matching record");
-                            android.content.ContentValues values = new android.content.ContentValues();
-                            values.put(sms ? "read" : "is_read", 1);
-                            values.put(sms ? "seen" : "new", sms ? 1 : 0);
-                            if (getContentResolver().update(uri, values, "_id=? AND " + where,
-                                    appendArgs(Long.toString(cursor.getLong(0)), args)) != 1) throw new IllegalStateException("Update unavailable");
-                        }
+                    boolean sms = body.getBoolean("sms");
+                    long stamp = body.getLong("time");
+                    String number = body.getString("number");
+                    android.net.Uri uri = sms ? android.provider.Telephony.Sms.CONTENT_URI : android.provider.CallLog.Calls.CONTENT_URI;
+                    String where = sms ? "type=1 AND address=? AND body=? AND date BETWEEN ? AND ?" : "number=? AND type=3 AND date BETWEEN ? AND ?";
+                    String low = Long.toString(stamp - 5000), high = Long.toString(stamp + 5000);
+                    String[] args = sms ? new String[]{number, body.getString("text"), low, high} : new String[]{number, low, high};
+                    try (android.database.Cursor cursor = getContentResolver().query(uri, new String[]{"_id"}, where, args, null)) {
+                        if (cursor == null || cursor.getCount() != 1 || !cursor.moveToFirst()) throw new IllegalStateException("No unique matching record");
+                        android.content.ContentValues values = new android.content.ContentValues();
+                        values.put(sms ? "read" : "is_read", 1);
+                        values.put(sms ? "seen" : "new", sms ? 1 : 0);
+                        if (getContentResolver().update(uri, values, "_id=? AND " + where,
+                                appendArgs(Long.toString(cursor.getLong(0)), args)) != 1) throw new IllegalStateException("Update unavailable");
                     }
                     result = VoBLECallController.Result.success("ok");
                 } catch (Exception unavailable) {
-                    result = VoBLECallController.Result.failure("update_unavailable", "data_sim".equals(action)
-                            ? "Android could not switch the data SIM. Check the privileged bridge."
-                            : "Android could not mark this record as read");
+                    result = VoBLECallController.Result.failure("update_unavailable",
+                            "Android could not mark this record as read");
                 }
             } else if ("sms_send".equals(action)) {
                 String sent = SMSCommandExecutor.sendFromVoBLE(
@@ -811,11 +769,184 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                     .put("radio_slots", SimSlotJson.radioSlots(this));
             String serialized = metrics.toString();
             long now = android.os.SystemClock.elapsedRealtime();
-            if (serialized.equals(lastPushedMetrics) && now - lastPushedMetricsAt < 5_000L) return;
+            if (serialized.equals(lastPushedMetrics) && now - lastPushedMetricsAt < 25_000L) return;
             lastPushedMetrics = serialized;
             lastPushedMetricsAt = now;
             sendControl(target.deviceId, target.sessionId, "", 0, "metrics_update", metrics);
         } catch (Exception ignored) { }
+    }
+
+    private void triggerInstantMetricsPush() {
+        if (destroyed) return;
+        if (!instantMetricsPending.compareAndSet(false, true)) return;
+        mainHandler.postDelayed(debouncedMetricsPush, 150L);
+    }
+
+    private void registerInstantMetricsObservers() {
+        try {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_BATTERY_CHANGED);
+            filter.addAction(Intent.ACTION_POWER_CONNECTED);
+            filter.addAction(Intent.ACTION_POWER_DISCONNECTED);
+            filter.addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(metricsEventReceiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(metricsEventReceiver, filter);
+            }
+        } catch (RuntimeException ignored) { }
+
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                android.telephony.SubscriptionManager sm = getSystemService(android.telephony.SubscriptionManager.class);
+                android.telephony.TelephonyManager baseTm = getSystemService(android.telephony.TelephonyManager.class);
+                if (sm != null && baseTm != null) {
+                    java.util.List<android.telephony.SubscriptionInfo> active = sm.getActiveSubscriptionInfoList();
+                    if (active != null) {
+                        for (android.telephony.SubscriptionInfo info : active) {
+                            android.telephony.TelephonyManager scoped = baseTm.createForSubscriptionId(info.getSubscriptionId());
+                            SignalAndStateCallback cb = new SignalAndStateCallback();
+                            scoped.registerTelephonyCallback(getMainExecutor(), cb);
+                            telephonyCallbacks.add(new android.util.Pair<>(scoped, cb));
+                        }
+                    }
+                }
+            } catch (SecurityException | RuntimeException ignored) { }
+        }
+    }
+
+    private void unregisterInstantMetricsObservers() {
+        mainHandler.removeCallbacks(debouncedMetricsPush);
+        instantMetricsPending.set(false);
+        try { unregisterReceiver(metricsEventReceiver); } catch (RuntimeException ignored) { }
+        if (Build.VERSION.SDK_INT >= 31) {
+            for (android.util.Pair<android.telephony.TelephonyManager, Object> pair : telephonyCallbacks) {
+                try {
+                    pair.first.unregisterTelephonyCallback((android.telephony.TelephonyCallback) pair.second);
+                } catch (RuntimeException ignored) { }
+            }
+            telephonyCallbacks.clear();
+        }
+    }
+
+    @android.annotation.SuppressLint("NewApi")
+    private final class SignalAndStateCallback extends android.telephony.TelephonyCallback
+            implements android.telephony.TelephonyCallback.SignalStrengthsListener,
+                       android.telephony.TelephonyCallback.ServiceStateListener,
+                       android.telephony.TelephonyCallback.DisplayInfoListener {
+        @Override public void onSignalStrengthsChanged(android.telephony.SignalStrength signalStrength) {
+            triggerInstantMetricsPush();
+        }
+        @Override public void onServiceStateChanged(android.telephony.ServiceState serviceState) {
+            triggerInstantMetricsPush();
+        }
+        @Override public void onDisplayInfoChanged(android.telephony.TelephonyDisplayInfo displayInfo) {
+            triggerInstantMetricsPush();
+        }
+    }
+
+    private VoBLECallController.Result executeAsyncNetworkAction(String action, JSONObject body) {
+        if ("airplane_set".equals(action)) {
+            try {
+                boolean enabled = body.getBoolean("enabled");
+                if (airplaneMode() != enabled) com.itamas.ShizukuBridgeManager.setAirplaneMode(this, enabled);
+                return VoBLECallController.Result.success("ok");
+            } catch (Exception unavailable) {
+                return VoBLECallController.Result.failure("airplane_unavailable",
+                        unavailable.getMessage() == null ? "Android airplane mode could not be changed" : unavailable.getMessage());
+            }
+        } else if ("network_set".equals(action) || "apn".equals(action)) {
+            try {
+                int sub = body.getInt("subscription");
+                if (sub < 0) throw new IllegalArgumentException("SIM unavailable");
+                String response;
+                if ("network_set".equals(action)) {
+                    String requestedMode = body.getString("mode");
+                    response = com.itamas.ShizukuBridgeManager.changeNetworkMode(this, sub, requestedMode);
+                    SimSlotJson.recordPreferredMode(sub, requestedMode);
+                } else {
+                    response = com.itamas.ShizukuBridgeManager.changeApn(this, sub, body.optString("value", ""));
+                }
+                return VoBLECallController.Result.success(response);
+            } catch (Exception unavailable) {
+                return VoBLECallController.Result.failure("network_unavailable",
+                        unavailable.getMessage() == null ? "Android network settings unavailable" : unavailable.getMessage());
+            }
+        } else if ("ussd".equals(action)) {
+            try {
+                int sub = body.optInt("subscription", -1);
+                String code = body.optString("value", "").trim();
+                if (code.isEmpty()) throw new IllegalArgumentException("Empty USSD code");
+                android.telephony.TelephonyManager tm = getSystemService(android.telephony.TelephonyManager.class);
+                if (tm == null) throw new IllegalStateException("Telephony unavailable");
+                if (sub >= 0) tm = tm.createForSubscriptionId(sub);
+                final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+                final java.util.concurrent.atomic.AtomicReference<String> replyRef = new java.util.concurrent.atomic.AtomicReference<>("");
+                final java.util.concurrent.atomic.AtomicReference<String> errRef = new java.util.concurrent.atomic.AtomicReference<>(null);
+                tm.sendUssdRequest(code, new android.telephony.TelephonyManager.UssdResponseCallback() {
+                    @Override public void onReceiveUssdResponse(android.telephony.TelephonyManager telephonyManager, String request, CharSequence response) {
+                        replyRef.set(response == null ? "" : response.toString());
+                        latch.countDown();
+                    }
+                    @Override public void onReceiveUssdResponseFailed(android.telephony.TelephonyManager telephonyManager, String request, int failureCode) {
+                        errRef.set("USSD failed (code " + failureCode + ")");
+                        latch.countDown();
+                    }
+                }, new android.os.Handler(android.os.Looper.getMainLooper()));
+                boolean done = latch.await(15, java.util.concurrent.TimeUnit.SECONDS);
+                if (!done) {
+                    return VoBLECallController.Result.failure("ussd_timeout", "USSD request timed out");
+                } else if (errRef.get() != null) {
+                    return VoBLECallController.Result.failure("ussd_failed", errRef.get());
+                } else {
+                    return VoBLECallController.Result.success(replyRef.get());
+                }
+            } catch (Exception unavailable) {
+                return VoBLECallController.Result.failure("ussd_unavailable",
+                        unavailable.getMessage() == null ? "USSD failed" : unavailable.getMessage());
+            }
+        } else if ("hotspot_set".equals(action)) {
+            try {
+                String payload = com.itamas.ShizukuBridgeManager.setHotspot(this, body.getBoolean("enabled"));
+                return VoBLECallController.Result.success(payload);
+            } catch (Exception unavailable) {
+                return VoBLECallController.Result.failure("hotspot_unavailable",
+                        unavailable.getMessage() == null ? "Android hotspot could not be changed" : unavailable.getMessage());
+            }
+        } else if ("mobile_data_set".equals(action)) {
+            try {
+                com.itamas.ShizukuBridgeManager.setMobileData(this, body.getBoolean("enabled"));
+                return VoBLECallController.Result.success("ok");
+            } catch (Exception unavailable) {
+                return VoBLECallController.Result.failure("mobile_data_unavailable",
+                        unavailable.getMessage() == null ? "Android mobile data could not be changed" : unavailable.getMessage());
+            }
+        } else if ("hotspot_config_get".equals(action)) {
+            try {
+                return VoBLECallController.Result.success(com.itamas.ShizukuBridgeManager.getHotspotConfig(this));
+            } catch (Exception unavailable) {
+                return VoBLECallController.Result.failure("hotspot_config_unavailable",
+                        unavailable.getMessage() == null ? "Android hotspot settings unavailable" : unavailable.getMessage());
+            }
+        } else if ("hotspot_config_set".equals(action)) {
+            try {
+                String updated = com.itamas.ShizukuBridgeManager.setHotspotConfig(this, body.getString("config"));
+                return VoBLECallController.Result.success(updated);
+            } catch (Exception unavailable) {
+                return VoBLECallController.Result.failure("hotspot_config_failed",
+                        unavailable.getMessage() == null ? "Android hotspot settings could not be saved" : unavailable.getMessage());
+            }
+        } else if ("data_sim".equals(action)) {
+            try {
+                int sub = body.getInt("subscription");
+                com.itamas.ShizukuBridgeManager.changeDataSIM(this, sub);
+                return VoBLECallController.Result.success("ok");
+            } catch (Exception unavailable) {
+                return VoBLECallController.Result.failure("update_unavailable",
+                        "Android could not switch the data SIM. Check the privileged bridge.");
+            }
+        }
+        return VoBLECallController.Result.failure("unsupported", "unsupported network action");
     }
 
     private void publishSMS(org.json.JSONObject event) {
@@ -1136,8 +1267,10 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
         } catch (RuntimeException ignored) {
             // Already unregistered by the platform during shutdown.
         }
+        unregisterInstantMetricsObservers();
         controlQueue.shutdownNow();
         historyQueue.shutdownNow();
+        networkQueue.shutdownNow();
         metricsPushScheduler.shutdownNow();
         mediaQueue.shutdownNow();
         if (gatt != null) gatt.close();

@@ -17,49 +17,59 @@ public final class BridgeLog {
     private static final long MAX_FILE_BYTES = 512L * 1024L;
     private static final Object LOCK = new Object();
     private static volatile Context applicationContext;
+    private static volatile boolean debugEnabledCache;
 
     private BridgeLog() {}
 
     public static void initialize(Context context) {
         if (context != null) {
-            applicationContext = context.getApplicationContext();
+            Context app = context.getApplicationContext();
+            applicationContext = app;
+            try {
+                debugEnabledCache = AppConfig.debugEnabled(app);
+            } catch (RuntimeException ignored) {
+                debugEnabledCache = false;
+            }
         }
     }
 
     public static boolean isDebugEnabled() {
-        Context context = applicationContext;
-        return context != null && AppConfig.debugEnabled(context);
+        return applicationContext != null && debugEnabledCache;
     }
 
     public static void setDebugEnabled(Context context, boolean enabled) {
         initialize(context);
-        AppConfig.setDebugEnabled(applicationContext, enabled);
+        debugEnabledCache = enabled;
+        if (applicationContext != null) {
+            AppConfig.setDebugEnabled(applicationContext, enabled);
+        }
         if (enabled) append("INFO", "debug_logging_enabled");
-        else Log.i(TAG, "debug_logging_disabled");
     }
 
     public static void debug(String message) {
+        if (!isDebugEnabled()) return;
         String safe = DebugRedactor.sanitize(message);
-        if (isDebugEnabled()) {
-            Log.d(TAG, safe);
-            append("DEBUG", safe);
-        }
+        Log.d(TAG, safe);
+        append("DEBUG", safe);
     }
 
     /** Bounded local diagnostic evidence; no identifiers, content or PCM are supplied by this caller. */
     public static void watchdog(String message) {
+        if (!isDebugEnabled()) return;
         String safe = DebugRedactor.sanitize(message);
         Log.v(TAG, safe);
         append("VERBOSE", safe);
     }
 
     public static void info(String message) {
+        if (!isDebugEnabled()) return;
         String safe = DebugRedactor.sanitize(message);
         Log.i(TAG, safe);
         append("INFO", safe);
     }
 
     public static void error(String message, Throwable error) {
+        if (!isDebugEnabled()) return;
         String detail = message + " error=" + error.getClass().getSimpleName();
         if (error.getMessage() != null && !error.getMessage().isBlank()) detail += " detail=" + error.getMessage();
         String safe = DebugRedactor.sanitize(detail);

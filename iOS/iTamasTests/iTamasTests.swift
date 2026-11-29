@@ -1784,7 +1784,7 @@ final class CallUpdateWorkSchedulerTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let file = directory.appendingPathComponent("audio-trace.json")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let recorder = AgentVerboseTraceRecorder(initiallyEnabled: false, maxEntries: 10, persistenceURL: file)
+        let recorder = AgentVerboseTraceRecorder(initiallyEnabled: true, maxEntries: 10, persistenceURL: file)
         await recorder.recordAudioStartup(phase: "engine_ready", elapsedMilliseconds: 180)
         await recorder.recordAudioStartup(phase: "call_id=private")
         let restored = AgentVerboseTraceRecorder(initiallyEnabled: false, maxEntries: 10, persistenceURL: file)
@@ -1799,7 +1799,7 @@ final class CallUpdateWorkSchedulerTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let file = directory.appendingPathComponent("rollback-trace.json")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let recorder = AgentVerboseTraceRecorder(initiallyEnabled: false, maxEntries: 10, persistenceURL: file)
+        let recorder = AgentVerboseTraceRecorder(initiallyEnabled: true, maxEntries: 10, persistenceURL: file)
         await recorder.recordAudioStartup(phase: "rollback", rollbackReason: .routeChanged)
         let restored = AgentVerboseTraceRecorder(initiallyEnabled: false, maxEntries: 10, persistenceURL: file)
         let entries = await restored.snapshot()

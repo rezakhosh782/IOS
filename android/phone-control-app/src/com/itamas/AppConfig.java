@@ -65,7 +65,7 @@ public final class AppConfig {
     }
 
     public static boolean debugEnabled(Context context) {
-        return preferences(context).getBoolean("debug_enabled", true);
+        return preferences(context).getBoolean("debug_enabled", false);
     }
 
     public static void setDebugEnabled(Context context, boolean enabled) {

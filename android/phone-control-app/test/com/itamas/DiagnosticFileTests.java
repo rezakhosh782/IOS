@@ -24,11 +24,13 @@ public final class DiagnosticFileTests {
             equal("Old Log: Bluetooth\nNew Log: Connected\n", BridgeLog.read());
             CrashReportStore.write(directory.toFile(), "Abnormality: Test\n");
             equal("Abnormality: Test\n", CrashReportStore.read(directory.toFile()));
+            BridgeLog.setDebugEnabled(context, true);
             BridgeLog.watchdog("audio_watchdog muted=false verified_muted=unknown acoustic_check=unavailable");
             String watchdog = BridgeLog.read();
             if (!watchdog.contains("VERBOSE") || !watchdog.contains("verified_muted=unknown")) {
-                throw new AssertionError("Watchdog evidence must be written even when general Debug is off");
+                throw new AssertionError("Watchdog evidence must be written when Debug is enabled");
             }
+            BridgeLog.setDebugEnabled(context, false);
             BridgeLog.clear();
             equal("No debug logs yet", BridgeLog.read());
             equal("Abnormality: Test\n", CrashReportStore.read(directory.toFile()));

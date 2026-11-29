@@ -194,37 +194,102 @@ struct BridgeDashboardView: View {
             let effectiveCharging: Bool = liveBattery?.charging ?? cachedBatteryCharging
             let effectiveSymbol: String = liveBattery?.symbol ?? Self.batterySymbol(percent: effectivePercent, charging: effectiveCharging)
             let bleSession = agent.flatMap { model.vobleHub.session(for: $0.id) }
-            let bluetoothLevel = bleSession?.bluetoothSignalLevel ?? model.voble.bluetoothSignalLevel ?? 0
-            let bluetoothRSSI = bleSession?.bluetoothRSSI ?? model.voble.bluetoothRSSI
-            HStack(spacing: 10) {
-                DashboardIcon(symbol: "smartphone", color: .green)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(androidDeviceName).font(.subheadline.bold())
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(dashboardText("Android Bluetooth device", "دستگاه بلوتوث اندروید"))
-                        .font(.caption2).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 6)
-                HStack(spacing: 5) {
-                    BluetoothSignalBars(level: bluetoothLevel)
-                    if let rssi = bluetoothRSSI {
-                        Text("\(rssi) dBm")
-                            .font(.caption2.bold())
-                            .monospacedDigit()
-                            .foregroundStyle(.blue)
-                            .environment(\.layoutDirection, .leftToRight)
+            let bluetoothLevel = online ? (bleSession?.bluetoothSignalLevel ?? model.voble.bluetoothSignalLevel ?? 0) : 0
+            let bluetoothRSSI = online ? (bleSession?.bluetoothRSSI ?? model.voble.bluetoothRSSI) : nil
+            let batteryTint: Color = {
+                guard let percent = effectivePercent else { return .secondary }
+                if effectiveCharging { return .green }
+                return percent <= 20 ? .red : .green
+            }()
+            let signalText: String = {
+                if let rssi = bluetoothRSSI { return "\(rssi) dBm" }
+                return online ? dashboardText("Connected", "متصل") : "—"
+            }()
+            let statusTint: Color = online ? .green : (connecting ? .orange : .secondary)
+            let statusLabel: String = online
+                ? dashboardText("Online", "آنلاین")
+                : (connecting ? dashboardText("Connecting", "در حال اتصال") : dashboardText("Offline", "آفلاین"))
+
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(spacing: 10) {
+                    DashboardIcon(symbol: "smartphone", color: online ? .green : .secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(androidDeviceName)
+                            .font(.subheadline.bold())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        Text(dashboardText("Android Bluetooth device", "دستگاه بلوتوث اندروید"))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
+                    Spacer(minLength: 8)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(statusTint)
+                            .frame(width: 6, height: 6)
+                        Text(statusLabel)
+                            .font(.caption2.bold())
+                            .foregroundStyle(statusTint)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(statusTint.opacity(0.12), in: Capsule())
+                    .fixedSize(horizontal: true, vertical: false)
                 }
-                Label {
-                    Text(effectivePercent.map { "\($0)%" + (effectiveCharging ? " · " + L10n.t("Charging") : "") }
-                        ?? dashboardText("Unavailable", "ناموجود"))
-                        .font(.caption.bold()).monospacedDigit()
-                        .environment(\.layoutDirection, .leftToRight)
-                } icon: {
-                    Image(systemName: effectiveSymbol)
-                        .foregroundStyle(effectivePercent.map { effectiveCharging ? Color.green : ($0 <= 20 ? .red : .secondary) } ?? .secondary)
+
+                Divider().opacity(0.55)
+
+                HStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        BluetoothSignalBars(level: bluetoothLevel)
+                            .frame(width: 18, height: 14, alignment: .center)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(dashboardText("Signal", "سیگنال بلوتوث"))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Text(signalText)
+                                .font(.caption.bold())
+                                .monospacedDigit()
+                                .foregroundStyle(online ? .blue : .secondary)
+                                .lineLimit(1)
+                                .environment(\.layoutDirection, .leftToRight)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+
+                    HStack(spacing: 8) {
+                        Image(systemName: effectiveSymbol)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(batteryTint)
+                            .frame(width: 22, alignment: .center)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(effectiveCharging
+                                 ? dashboardText("Charging", "در حال شارژ")
+                                 : dashboardText("Battery", "باتری"))
+                                .font(.caption2)
+                                .foregroundStyle(effectiveCharging ? .green : .secondary)
+                                .lineLimit(1)
+                            Text(effectivePercent.map { "\($0)%" } ?? dashboardText("Unavailable", "ناموجود"))
+                                .font(.caption.bold())
+                                .monospacedDigit()
+                                .foregroundStyle(effectivePercent != nil ? .primary : .secondary)
+                                .lineLimit(1)
+                                .environment(\.layoutDirection, .leftToRight)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(batteryTint.opacity(0.08), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                 }
-                .labelStyle(.titleAndIcon)
             }
             .bridgeCard()
             .onAppear { syncCachedAndroidCard() }

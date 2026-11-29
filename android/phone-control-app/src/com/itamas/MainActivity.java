@@ -205,7 +205,7 @@ public final class MainActivity extends Activity {
     private int agentRefreshGeneration;
     // Store the stable log category key; the chip label is localized separately.
     private String activeDebugFilter = "All";
-    private boolean realtimeLogging = true;
+    private boolean realtimeLogging = false;
     private boolean agentOnline;
     private String agentDetail = AppLocalization.t("Not checked");
     private boolean pushConfigured;
@@ -1744,6 +1744,34 @@ public final class MainActivity extends Activity {
         dLp.setMarginStart(dp(12));
         diagBanner.addView(dCopy, dLp);
         root.addView(diagBanner, matchWithTop(10));
+
+        LinearLayout debugModeCard = card(SURFACE, 20);
+        debugModeCard.setOrientation(LinearLayout.HORIZONTAL);
+        debugModeCard.setGravity(Gravity.CENTER_VERTICAL);
+        debugModeCard.setPadding(dp(16), dp(14), dp(12), dp(14));
+        LinearLayout debugModeCopy = column(0);
+        TextView debugModeTitle = label(fa ? "حالت دیباگ (ثبت گزارش‌ها)" : "Debug Mode (Logging)", 15, TEXT, Gravity.START);
+        debugModeTitle.setTypeface(uiTypeface(true));
+        debugModeCopy.addView(debugModeTitle);
+        debugModeCopy.addView(label(fa
+                ? "به‌صورت پیش‌فرض خاموش است تا سرعت و مصرف باتری بهینه بماند."
+                : "Off by default for best speed and battery life.", 12, MUTED, Gravity.START), matchWithTop(2));
+        debugModeCard.addView(debugModeCopy, weighted());
+        Switch debugModeSwitch = new Switch(this);
+        debugModeSwitch.setChecked(AppConfig.debugEnabled(this));
+        debugModeSwitch.setThumbTintList(ColorStateList.valueOf(PRIMARY));
+        debugModeSwitch.setOnCheckedChangeListener((ignored, enabled) -> {
+            BridgeLog.setDebugEnabled(this, enabled);
+            if (!enabled) {
+                realtimeLogging = false;
+                handler.removeCallbacks(debugRefresh);
+            }
+            toast(enabled ? AppLocalization.t("Debug logging enabled") : AppLocalization.t("Debug logging disabled"));
+            refreshDebugLog();
+        });
+        debugModeCard.addView(debugModeSwitch);
+        root.addView(debugModeCard, matchWithTop(12));
+
 		if (CrashReportStore.hasReport(getFilesDir())) {
 			LinearLayout crashCard = card(Color.rgb(57, 31, 36), 22);
 			crashCard.setOrientation(LinearLayout.VERTICAL);
@@ -2455,16 +2483,31 @@ public final class MainActivity extends Activity {
         root.addView(heartbeat, matchWithTop(10));
         root.addView(heartbeatResult, matchWithTop(6));
 
-        CheckBox debugEnabled = new CheckBox(this);
-        debugEnabled.setText(AppLocalization.t("Enable Debug Logging"));
-        debugEnabled.setTextColor(TEXT);
-        debugEnabled.setButtonTintList(ColorStateList.valueOf(PRIMARY));
+        LinearLayout settingsDebugCard = card(SURFACE, 20);
+        settingsDebugCard.setOrientation(LinearLayout.HORIZONTAL);
+        settingsDebugCard.setGravity(Gravity.CENTER_VERTICAL);
+        settingsDebugCard.setPadding(dp(16), dp(14), dp(12), dp(14));
+        LinearLayout settingsDebugCopy = column(0);
+        TextView settingsDebugTitle = label(AppLocalization.isPersian() ? "حالت دیباگ" : "Debug Mode", 15, TEXT, Gravity.START);
+        settingsDebugTitle.setTypeface(uiTypeface(true));
+        settingsDebugCopy.addView(settingsDebugTitle);
+        settingsDebugCopy.addView(label(AppLocalization.isPersian()
+                ? "ثبت گزارش‌های فنی (به‌طور پیش‌فرض خاموش برای جلوگیری از کندی)"
+                : "Record diagnostic logs (off by default to keep performance fast)", 12, MUTED, Gravity.START), matchWithTop(2));
+        settingsDebugCard.addView(settingsDebugCopy, weighted());
+        Switch debugEnabled = new Switch(this);
+        debugEnabled.setThumbTintList(ColorStateList.valueOf(PRIMARY));
         debugEnabled.setChecked(AppConfig.debugEnabled(this));
         debugEnabled.setOnCheckedChangeListener((ignored, enabled) -> {
             BridgeLog.setDebugEnabled(this, enabled);
+            if (!enabled) {
+                realtimeLogging = false;
+                handler.removeCallbacks(debugRefresh);
+            }
             toast(enabled ? AppLocalization.t("Debug logging enabled") : AppLocalization.t("Debug logging disabled"));
         });
-        root.addView(debugEnabled, matchWithTop(14));
+        settingsDebugCard.addView(debugEnabled);
+        root.addView(settingsDebugCard, matchWithTop(14));
         }
         if (settingsSection == 8) {
         root.addView(sectionTitle(AppLocalization.isPersian() ? "به‌روزرسانی برنامه" : "App updates"), matchWithTop(22));
@@ -3075,28 +3118,16 @@ public final class MainActivity extends Activity {
     }
 
     private View smsAssistCard() {
-        boolean notificationAccess = SmsNotificationListenerService.isEnabled(this);
         LinearLayout card = card(SURFACE, 20);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(16), dp(14), dp(16), dp(14));
         card.addView(sectionTitle(AppLocalization.t("SMS")));
-        TextView notification = secondaryButton(AppLocalization.t("Notification access") + " · "
-                + AppLocalization.t(notificationAccess ? "On" : "Off"));
-        notification.setTextColor(notificationAccess ? PRIMARY : BLUE);
-        notification.setOnClickListener(ignored -> {
-            try {
-                startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
-            } catch (RuntimeException error) {
-                toast(AppLocalization.t("Unable to open notification access settings. Search for Notification Access in system settings."));
-            }
-        });
-        card.addView(notification, matchWithTop(10));
         TextView logs = secondaryButton(AppLocalization.t("SMS logs"));
         logs.setOnClickListener(ignored -> {
             activeDebugFilter = "SMS";
             showPage(Page.DEBUG);
         });
-        card.addView(logs, matchWithTop(6));
+        card.addView(logs, matchWithTop(10));
         return card;
     }
 

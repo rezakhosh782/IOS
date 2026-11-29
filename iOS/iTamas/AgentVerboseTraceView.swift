@@ -327,13 +327,17 @@ struct AgentVerboseTraceView: View {
                     Toggle(isOn: Binding(get: { model.enabled }, set: model.setEnabled)) {
                         Label {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(L10n.t("The Verbose Model"))
-                                Text(model.enabled ? L10n.t("Record calls, VoWLAN, VoBLE and cloud link events") : L10n.t("Close detailed acquisition and retain base audio start record"))
+                                Text(dashboardText("Debug Mode", "حالت دیباگ"))
+                                Text(model.enabled
+                                    ? dashboardText("Recording Bluetooth, call and network diagnostics",
+                                                    "در حال ثبت گزارش‌های بلوتوث، تماس و شبکه")
+                                    : dashboardText("Off by default for best performance and battery",
+                                                    "به‌صورت پیش‌فرض خاموش برای سرعت بیشتر و جلوگیری از کندی"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
                         } icon: {
-                            Image(systemName: "point.3.connected.trianglepath.dotted")
+                            Image(systemName: "ant.fill")
                                 .foregroundStyle(model.enabled ? .orange : .secondary)
                         }
                     }

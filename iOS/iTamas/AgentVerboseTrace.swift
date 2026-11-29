@@ -64,6 +64,8 @@ actor AgentVerboseTraceRecorder {
     private let maxEntries: Int
     private let persistenceURL: URL?
     private var entries: [AgentVerboseTraceEntry]
+    private var lastPersistedAt: Date = .distantPast
+    private var hasUnpersistedChanges = false
 
     init(initiallyEnabled: Bool, maxEntries: Int, persistenceURL: URL?) {
         enabled = initiallyEnabled
@@ -81,6 +83,9 @@ actor AgentVerboseTraceRecorder {
         self.enabled = enabled
         if persistenceURL != nil {
             UserDefaults.standard.set(enabled, forKey: Self.preferenceKey)
+        }
+        if !enabled && hasUnpersistedChanges {
+            persist(force: true)
         }
     }
 
@@ -159,10 +164,10 @@ actor AgentVerboseTraceRecorder {
         persist()
     }
 
-    /// Always retain a bounded, non-identifying startup timeline, even when full
-    /// request tracing is off. Never accept arbitrary call data through this API.
+    /// Retain a bounded, non-identifying startup timeline only when Debug Mode is enabled.
     func recordAudioStartup(phase: String, elapsedMilliseconds: Int? = nil,
                             rollbackReason: LocalCallAudioRollbackReason? = nil) {
+        guard enabled else { return }
         let allowed: Set<String> = ["answer_observed", "phone_start", "engine_ready",
                                     "agent_register", "agent_ready", "pcm_ready",
                                     "first_downlink", "stopped", "failed", "rollback"]
@@ -184,6 +189,7 @@ actor AgentVerboseTraceRecorder {
 
     func recordFailure(category: String, phase: String, error: Error,
                        file: String = #fileID, function: String = #function, line: Int = #line) {
+        guard enabled else { return }
         var fields = ["phase": phase, "file": file, "function": function, "line": String(line)]
         var current: NSError? = error as NSError
         var seen = Set<ObjectIdentifier>()
@@ -295,8 +301,15 @@ actor AgentVerboseTraceRecorder {
         }
     }
 
-    private func persist() {
+    private func persist(force: Bool = false) {
         guard let persistenceURL else { return }
+        let now = Date()
+        if !force && now.timeIntervalSince(lastPersistedAt) < 2.0 {
+            hasUnpersistedChanges = true
+            return
+        }
+        hasUnpersistedChanges = false
+        lastPersistedAt = now
         do {
             try FileManager.default.createDirectory(
                 at: persistenceURL.deletingLastPathComponent(),

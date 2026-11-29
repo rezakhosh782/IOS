@@ -320,9 +320,27 @@ final class SystemLiveActivityStore: LiveActivityStore {
         }
     }
 
+    private static func relevanceScore(for state: iTamasCallActivityAttributes.ContentState) -> Double {
+        switch state.phase {
+        case .incoming, .active, .held:
+            return 100.0
+        case .standby, .cloudStandby:
+            if (state.missedCallCount ?? 0) > 0 || state.latestSMSName != nil || state.lastEvent != nil {
+                return 90.0
+            }
+            return 75.0
+        case .offline:
+            return 50.0
+        }
+    }
+
     func create(_ state: iTamasCallActivityAttributes.ContentState) throws -> String {
         let attributes = iTamasCallActivityAttributes(moduleName: "iTamas")
-        let content = ActivityContent(state: state, staleDate: nil)
+        let content = ActivityContent(
+            state: state,
+            staleDate: nil,
+            relevanceScore: Self.relevanceScore(for: state)
+        )
         let pushType = LiveActivityCreationPolicy.pushType(localModeEnabled: !CloudModePreference.isEnabled())
         let activity: Activity<iTamasCallActivityAttributes>
         do {
@@ -339,7 +357,26 @@ final class SystemLiveActivityStore: LiveActivityStore {
     func update(_ id: String, state: iTamasCallActivityAttributes.ContentState) async {
         guard let activity = handles[id] else { return }
         VoIPPushController.shared.observeLiveActivity(activity)
-        await activity.update(ActivityContent(state: state, staleDate: nil))
+        // Guard ActivityKit IPC with a short background task so iOS never suspends
+        // a background BLE wake mid-update before SpringBoard renders the new state.
+        var taskID: UIBackgroundTaskIdentifier = .invalid
+        taskID = UIApplication.shared.beginBackgroundTask(withName: "iTamas.LiveActivityUpdate") {
+            if taskID != .invalid {
+                UIApplication.shared.endBackgroundTask(taskID)
+                taskID = .invalid
+            }
+        }
+        defer {
+            if taskID != .invalid {
+                UIApplication.shared.endBackgroundTask(taskID)
+                taskID = .invalid
+            }
+        }
+        await activity.update(ActivityContent(
+            state: state,
+            staleDate: nil,
+            relevanceScore: Self.relevanceScore(for: state)
+        ))
     }
 
     func end(_ id: String) async {

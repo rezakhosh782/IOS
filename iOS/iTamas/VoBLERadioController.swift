@@ -300,8 +300,9 @@ extension VoBLERadioController {
                     guard let self else { return }
                     self.enabled = true
                     self.io.start(delegate: self)
-                    self.onAccessoryAuthorized?(id)
-                    if self.io.poweredOn {
+                    if let handler = self.onAccessoryAuthorized {
+                        handler(id)
+                    } else if self.io.poweredOn {
                         self.io.connect(id)
                     }
                 }
