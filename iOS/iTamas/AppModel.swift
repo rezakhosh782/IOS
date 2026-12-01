@@ -6066,10 +6066,14 @@ extension AppModel {
                 self.historyTransferTask = nil
             }
             do {
+                let resolvedCentral = self.currentAndroidAgent.flatMap { self.vobleHub.bundle(for: $0.id)?.central }
+                    ?? self.vobleHub.sessions.values.first(where: {
+                        $0.central.state == .ready && $0.central.authenticatedIdentity != nil
+                    })?.central
                 guard !self.callLifecycleSnapshot.state.representsCall,
-                      let agentID = self.currentAndroidAgent?.id,
-                      let central = self.vobleHub.bundle(for: agentID)?.central,
+                      let central = resolvedCentral,
                       central.state == .ready,
+                      let agentID = central.authenticatedIdentity,
                       PairedAndroidDeviceStore.permits(agentID) else {
                     throw AndroidHistoryTransferError.localConnectionRequired
                 }
@@ -6137,6 +6141,9 @@ extension AppModel {
         let manifest = try JSONDecoder().decode(AndroidHistoryManifest.self, from: manifestData)
         guard manifest.total_bytes >= 2, manifest.count >= 0, !manifest.token.isEmpty else {
             throw AndroidHistoryTransferError.invalidPage
+        }
+        if manifest.count == 0 {
+            return []
         }
         defer {
             Task {

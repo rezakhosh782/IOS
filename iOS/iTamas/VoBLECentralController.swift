@@ -276,6 +276,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
     @Published private(set) var deviceInformation: AndroidAgentMetadata?
     @Published private(set) var bluetoothSignalLevel: Int?
     @Published private(set) var bluetoothRSSI: Int?
+    private var lastDiscoveredRSSI: [UUID: Int] = [:]
     var currentDeviceName: String? { peripheral?.name }
     var onEvent: ((VoBLEAndroidEvent) -> Void)?
     var onSMS: ((VoBLEAndroidSMS) -> Void)?
@@ -407,6 +408,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
             if peripheral == nil || peripheral?.state != .connected {
                 recoverFromStaleReadyConnection(reason: "Bluetooth disconnected in background")
             } else {
+                peripheral?.readRSSI()
                 Task { [weak self] in
                     await self?.refreshDeviceInformation(preserveCachedUntilResponse: true, lightweight: true)
                 }
@@ -967,6 +969,10 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         }
         if settled { onHandshakeSettled?() }
         if state == .ready, previous != .ready {
+            if let pid = peripheral?.identifier, let observed = lastDiscoveredRSSI[pid] {
+                recordRSSI(observed)
+            }
+            peripheral?.readRSSI()
             onReady?()
             Task { [weak self] in
                 await self?.refreshDeviceInformation(preserveCachedUntilResponse: true)
@@ -976,10 +982,13 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
                 while !Task.isCancelled {
                     guard let self, self.state == .ready, let peripheral = self.peripheral else { return }
                     let foreground = UIApplication.shared.applicationState == .active
-                    if foreground {
+                    if foreground || self.bluetoothRSSI == nil {
                         peripheral.readRSSI()
                     }
-                    do { try await Task.sleep(for: .seconds(foreground ? 3 : 15)) } catch { return }
+                    do { try await Task.sleep(for: .seconds(foreground ? 3 : 45)) } catch { return }
+                    if !foreground, self.state == .ready, let current = self.peripheral {
+                        current.readRSSI()
+                    }
                 }
             }
             deviceInformationRefreshTask?.cancel()
@@ -1363,9 +1372,16 @@ extension VoBLECentralController: @preconcurrency CBCentralManagerDelegate {
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
         guard enabled, reconnectBarrier.permitsConnection,
               targetPeripheralID == nil || targetPeripheralID == peripheral.identifier else { return }
+        let rssiValue = RSSI.intValue
+        if rssiValue < 0 && rssiValue != 127 {
+            lastDiscoveredRSSI[peripheral.identifier] = rssiValue
+            if self.peripheral === peripheral && state == .ready {
+                recordRSSI(rssiValue)
+            }
+        }
         let peer = VoBLEDiscoveredPeer(id: peripheral.identifier,
             name: (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name ?? "iTamas Android",
-            signal: RSSI.intValue)
+            signal: rssiValue)
         if let index = discoveredPeers.firstIndex(where: { $0.id == peer.id }) {
             if discoveredPeers[index] != peer { discoveredPeers[index] = peer }
         }
@@ -1703,11 +1719,15 @@ extension VoBLECentralController: @preconcurrency CBPeripheralDelegate {
         onReadyToSendAudio?()
     }
 
-    func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
-        guard acceptsCallback(from: peripheral), error == nil else { return }
-        let rssiValue = RSSI.intValue
+    private func recordRSSI(_ rssiValue: Int) {
+        guard rssiValue < 0 && rssiValue != 127 else { return }
         if bluetoothRSSI != rssiValue { bluetoothRSSI = rssiValue }
         let level = BluetoothProximitySignal.level(forRSSI: rssiValue)
         if bluetoothSignalLevel != level { bluetoothSignalLevel = level }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
+        guard acceptsCallback(from: peripheral), error == nil else { return }
+        recordRSSI(RSSI.intValue)
     }
 }

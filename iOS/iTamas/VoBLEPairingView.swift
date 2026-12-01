@@ -35,7 +35,6 @@ struct VoBLEPairingView: View {
                     if model.vobleHub.pairingState != .ready {
                         let hasKnownGateway = !PairedAndroidDeviceStore.records().isEmpty
                         if hasKnownGateway {
-                            // SimBridge-style: Reconnect Gateway without reopening AccessorySetupKit picker
                             Button {
                                 qrMessage = ""
                                 model.resumeBridgeConnection(.bluetooth)
@@ -49,7 +48,7 @@ struct VoBLEPairingView: View {
                                 HStack(spacing: 8) {
                                     Spacer(minLength: 0)
                                     Image(systemName: "arrow.triangle.2.circlepath")
-                                    Text(dashboardText("Reconnect Gateway", "اتصال مجدد به درگاه"))
+                                    Text(dashboardText("Reconnect", "اتصال مجدد"))
                                     Spacer(minLength: 0)
                                 }
                                 .font(.headline)
@@ -61,23 +60,13 @@ struct VoBLEPairingView: View {
                             .disabled(model.callLifecycleSnapshot.state.representsCall)
                             .padding(.top, 4)
 
-                            // SimBridge-style: Find a Different Gateway (opens AccessorySetupKit picker)
                             Button {
-                                qrMessage = ""
-                                model.resumeBridgeConnection(.bluetooth)
-                                model.vobleHub.radio.rescan()
-                                if #available(iOS 18.0, *) {
-                                    model.vobleHub.radio.presentAccessorySetupPicker { error in
-                                        if let error {
-                                            qrMessage = error.localizedDescription
-                                        }
-                                    }
-                                }
+                                startDevicePairing(preferSystemPicker: true)
                             } label: {
                                 HStack(spacing: 8) {
                                     Spacer(minLength: 0)
                                     Image(systemName: "antenna.radiowaves.left.and.right")
-                                    Text(dashboardText("Find a Different Gateway", "جستجوی درگاه دیگر"))
+                                    Text(dashboardText("New Device", "دستگاه جدید"))
                                     Spacer(minLength: 0)
                                 }
                                 .font(.subheadline.weight(.semibold))
@@ -89,16 +78,7 @@ struct VoBLEPairingView: View {
                             .disabled(model.callLifecycleSnapshot.state.representsCall)
                         } else {
                             Button {
-                                qrMessage = ""
-                                model.resumeBridgeConnection(.bluetooth)
-                                model.vobleHub.radio.rescan()
-                                if #available(iOS 18.0, *) {
-                                    model.vobleHub.radio.presentAccessorySetupPicker { error in
-                                        if let error {
-                                            qrMessage = error.localizedDescription
-                                        }
-                                    }
-                                }
+                                startDevicePairing(preferSystemPicker: false)
                             } label: {
                                 HStack(spacing: 8) {
                                     Spacer(minLength: 0)
@@ -125,7 +105,7 @@ struct VoBLEPairingView: View {
                 Section(dashboardText("How to Connect", "مسیر اتصال")) {
                     VStack(alignment: .leading, spacing: 8) {
                         Label(dashboardText(
-                            "1. Tap Pair Android Device (or Reconnect Gateway)",
+                            "1. Tap Pair Android Device (or Reconnect)",
                             "۱. روی جفت‌سازی دستگاه اندروید (یا اتصال مجدد) بزنید"
                         ), systemImage: "1.circle.fill")
                         Label(dashboardText(
@@ -335,6 +315,80 @@ struct VoBLEPairingView: View {
                 }
             }
             Button(dashboardText("Cancel", "لغو"), role: .cancel) {}
+        }
+    }
+
+    private func startDevicePairing(preferSystemPicker: Bool) {
+        qrMessage = ""
+        model.resumeBridgeConnection(.bluetooth)
+        model.vobleHub.start()
+
+        // If a single target Android phone is already discovered and authorized (or on iOS < 18),
+        // connect straight away so the 6-digit security code appears immediately.
+        if !preferSystemPicker,
+           visiblePeers.count == 1,
+           let peer = visiblePeers.first {
+            let needsPicker: Bool
+            if #available(iOS 18.0, *) {
+                needsPicker = !model.vobleHub.radio.hasAuthorizedAccessory(peer.id)
+            } else {
+                needsPicker = false
+            }
+            if !needsPicker {
+                model.vobleHub.connect(peer, qr: scannedQR)
+                return
+            }
+        }
+
+        model.vobleHub.armInteractivePairing(qr: scannedQR)
+        model.vobleHub.radio.scanIfNeeded()
+
+        if #available(iOS 18.0, *) {
+            model.vobleHub.radio.presentAccessorySetupPicker { error in
+                if let error {
+                    let nsError = error as NSError
+                    let isCancelled = nsError.code == 400
+                        || nsError.localizedDescription.lowercased().contains("cancel")
+                    if isCancelled {
+                        model.vobleHub.disarmInteractivePairing()
+                        return
+                    }
+                    // Fallback: if AccessorySetupKit fails (e.g. already authorized) while the
+                    // Android phone is visible over CoreBluetooth, connect directly to reach the code step.
+                    if let peer = visiblePeers.first {
+                        model.vobleHub.connect(peer, qr: scannedQR)
+                    } else {
+                        qrMessage = error.localizedDescription
+                        model.vobleHub.radio.rescan()
+                    }
+                    return
+                }
+                // After the system sheet finishes, if .accessoryAdded did not re-fire
+                // (common when re-pairing an already-authorized device), auto-connect directly.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(450))
+                    guard !pairingInProgress,
+                          model.vobleHub.pairingState != .ready,
+                          model.voble.pendingSAS == nil else { return }
+                    if let peer = visiblePeers.first {
+                        model.vobleHub.connect(peer, qr: scannedQR)
+                    } else if let authID = model.vobleHub.radio.authorizedAccessoryIDs.first,
+                              let peripheral = model.vobleHub.radio.peripheral(authID) {
+                        let peer = VoBLEDiscoveredPeer(
+                            id: authID,
+                            name: peripheral.name ?? "iTamas",
+                            signal: 0
+                        )
+                        model.vobleHub.connect(peer, qr: scannedQR)
+                    } else {
+                        model.vobleHub.radio.rescan()
+                    }
+                }
+            }
+        } else if let peer = visiblePeers.first {
+            model.vobleHub.connect(peer, qr: scannedQR)
+        } else {
+            model.vobleHub.radio.rescan()
         }
     }
 

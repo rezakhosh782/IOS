@@ -60,6 +60,8 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
     private var recoveryAgentID: String?
     private var recoveryCandidates: [UUID: String] = [:]
     private var authorizedAccessoryIDs: Set<UUID> = []
+    private var interactivePairingDeadline: Date?
+    private var interactivePairingQR: iTamasPairingQR?
 
     init(radio: VoBLERadioController? = nil, pairingStore: any VoBLEPairingStoring = VoBLEPairingStore(),
          knownPeripheral: ((UUID) -> Bool)? = nil,
@@ -89,6 +91,10 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
             // Always scan in parallel so if Android rotated its BLE MAC after Bluetooth toggle,
             // onDiscovered matches the paired credential and reconnects automatically.
             self.radio.scanIfNeeded()
+            if let pendingAuthID = self.authorizedAccessoryIDs.first {
+                self.connectAuthorizedAccessory(pendingAuthID)
+                return
+            }
             guard let id = self.selectedPeripheralID ?? storedID else {
                 return
             }
@@ -111,18 +117,7 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
                 }
             }
             self.authorizedAccessoryIDs.insert(id)
-            self.selectedPeripheralID = id
-            let session = self.prepare(peripheralID: id)
-            session.central.start()
-            if self.radio.poweredOn {
-                if let peer = self.radio.discoveredPeers.first(where: { $0.id == id }) {
-                    session.central.connect(peer)
-                } else if self.radio.peripheral(id) != nil {
-                    self.attemptReconnect(id)
-                } else {
-                    self.radio.rescan()
-                }
-            }
+            self.connectAuthorizedAccessory(id)
         }
         self.radio.onRestored = { [weak self] id in
             guard let self else { return }
@@ -226,8 +221,59 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
     func retainedBundle(for agentID: String) -> VoBLEDeviceSession? {
         sessions.values.first { $0.central.authenticatedIdentity == agentID || $0.central.recoverableIdentity == agentID }
     }
+    func armInteractivePairing(qr: iTamasPairingQR? = nil, duration: TimeInterval = 20) {
+        interactivePairingQR = qr
+        interactivePairingDeadline = Date().addingTimeInterval(duration)
+    }
+
+    func disarmInteractivePairing() {
+        interactivePairingDeadline = nil
+        interactivePairingQR = nil
+    }
+
+    private func hasActiveInteractivePairing(matching peer: VoBLEDiscoveredPeer) -> Bool {
+        guard let deadline = interactivePairingDeadline, Date() <= deadline else {
+            interactivePairingDeadline = nil
+            interactivePairingQR = nil
+            return false
+        }
+        if let hint = interactivePairingQR?.hint?.lowercased() {
+            return peer.identityHint?.lowercased() == hint
+        }
+        return true
+    }
+
+    private func connectAuthorizedAccessory(_ id: UUID) {
+        guard !BridgeUserConnection.paused else { return }
+        selectedPeripheralID = id
+        let session = prepare(peripheralID: id)
+        session.central.start()
+        if let qr = interactivePairingQR {
+            session.central.authorizeScannedQR(qr, peripheralID: id)
+        }
+        guard radio.poweredOn else { return }
+        if let peer = radio.discoveredPeers.first(where: { $0.id == id }) {
+            authorizedAccessoryIDs.remove(id)
+            disarmInteractivePairing()
+            session.central.connect(peer, forceReconnect: true)
+        } else if let peripheral = radio.peripheral(id) {
+            authorizedAccessoryIDs.remove(id)
+            disarmInteractivePairing()
+            let fallbackPeer = VoBLEDiscoveredPeer(
+                id: id,
+                name: peripheral.name ?? "iTamas",
+                signal: 0
+            )
+            session.central.connect(fallbackPeer, forceReconnect: true)
+        } else {
+            radio.rescan()
+        }
+    }
+
     func connect(_ peer: VoBLEDiscoveredPeer, qr: iTamasPairingQR? = nil) {
         guard !BridgeUserConnection.paused else { return }
+        disarmInteractivePairing()
+        authorizedAccessoryIDs.remove(peer.id)
         start()
         let value = prepare(peripheralID: peer.id)
         selectedPeripheralID = peer.id
@@ -396,12 +442,15 @@ final class VoBLEDeviceHub: ObservableObject, VoBLECentralControlling {
             // If the user just authorized this peripheral via AccessorySetupKit,
             // connect directly via session.central (never via self.connect, which
             // calls start() -> discover() recursively).
-            if authorizedAccessoryIDs.contains(peer.id) {
+            if authorizedAccessoryIDs.contains(peer.id) || hasActiveInteractivePairing(matching: peer) {
+                let qr = interactivePairingQR
                 authorizedAccessoryIDs.remove(peer.id)
+                disarmInteractivePairing()
                 let session = prepare(peripheralID: peer.id)
                 selectedPeripheralID = peer.id
                 session.central.start()
-                session.central.connect(peer)
+                session.central.authorizeScannedQR(qr, peripheralID: peer.id)
+                session.central.connect(peer, forceReconnect: true)
                 return
             }
             // Names/RSSI are discovery hints, never identities. Probe at most 3

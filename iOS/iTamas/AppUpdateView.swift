@@ -119,7 +119,7 @@ private enum NewFeatureCatalog {
         NewFeaturePage(
             id: 10, kicker: L10n.t("SMS Send and Record"),
             title: L10n.t("Confirm the sending result,\nKeep every letter"),
-            body: L10n.t("Repair part of Android SIM Mapping with Shizuku Send receipt. After the system has confirmed theiPhone Save the message; stop retrying if the result is uncertain."),
+            body: L10n.t("Repair part of Android SIM Mapping with iTamas Send receipt. After the system has confirmed theiPhone Save the message; stop retrying if the result is uncertain."),
             symbol: "message", accent: .green, demo: .smsReceipt
         ),
         NewFeaturePage(

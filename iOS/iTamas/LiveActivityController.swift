@@ -345,10 +345,10 @@ final class SystemLiveActivityStore: LiveActivityStore {
               state.bluetoothOnline == true,
               state.vowlanOnline != true,
               state.cloudOnline != true else { return nil }
-        // Android sends a keepalive every 40s; 105s (~2.5x margin) prevents false flickers
-        // while ensuring SpringBoard automatically marks Dynamic Island offline if the app
-        // was swiped away in Recent Apps or stops receiving BLE wakes.
-        return now.addingTimeInterval(105)
+        // Android sends a keepalive every 90s; 240s (~2.6x margin) prevents false offline
+        // flickers during Android Doze or ActivityKit throttling while still auto-marking
+        // Dynamic Island offline if the BLE link dies silently.
+        return now.addingTimeInterval(240)
     }
 
     func create(_ state: iTamasCallActivityAttributes.ContentState) throws -> String {
@@ -494,7 +494,7 @@ final class LiveActivityController {
               request.state.bluetoothOnline == true,
               request.state.vowlanOnline != true,
               request.state.cloudOnline != true else { return }
-        guard Date().timeIntervalSince(lastUpdateAt) >= 35.0 else { return }
+        guard Date().timeIntervalSince(lastUpdateAt) >= 80.0 else { return }
         desired = Request(state: request.state, appIsActive: request.appIsActive, force: true)
         revision &+= 1
         needsSync = true
@@ -514,13 +514,10 @@ final class LiveActivityController {
             for activity in active {
                 let current = activity.content.state
                 guard current.vowlanOnline != true, current.cloudOnline != true else { continue }
-                if bluetoothReady && current.phase == .standby && current.bluetoothOnline == true {
-                    await activity.update(ActivityContent(
-                        state: current,
-                        staleDate: Date().addingTimeInterval(20),
-                        relevanceScore: 60.0
-                    ))
-                } else if current.phase != .offline {
+                // On a manual user force-quit from Recent Apps, iOS disables CoreBluetooth
+                // background restoration until the app is reopened. Mark offline immediately
+                // so Dynamic Island never freezes showing a phantom connected state.
+                if current.phase != .offline {
                     let offline = iTamasCallActivityAttributes.ContentState(
                         callID: "",
                         number: "",
@@ -559,7 +556,7 @@ final class LiveActivityController {
             }
             sem.signal()
         }
-        _ = sem.wait(timeout: .now() + .milliseconds(350))
+        _ = sem.wait(timeout: .now() + .milliseconds(450))
     }
 
     func stop() async {
@@ -611,6 +608,7 @@ final class LiveActivityController {
                         let meaningfulMetricChange =
                             selected.state.agentBatteryPercent != request.state.agentBatteryPercent
                             || selected.state.agentBatteryCharging != request.state.agentBatteryCharging
+                            || selected.state.bluetoothSignalLevel != request.state.bluetoothSignalLevel
                             || selected.state.cellLevels != request.state.cellLevels
                             || selected.state.cellularSIMs?.map(\.mode) != request.state.cellularSIMs?.map(\.mode)
                         // In background/terminated wakes, iOS grants a very short execution slice.

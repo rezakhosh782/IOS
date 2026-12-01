@@ -194,7 +194,7 @@ struct BridgeDashboardView: View {
             let effectiveCharging: Bool = liveBattery?.charging ?? cachedBatteryCharging
             let effectiveSymbol: String = liveBattery?.symbol ?? Self.batterySymbol(percent: effectivePercent, charging: effectiveCharging)
             let bleSession = agent.flatMap { model.vobleHub.session(for: $0.id) }
-            let bluetoothLevel = online ? (bleSession?.bluetoothSignalLevel ?? model.voble.bluetoothSignalLevel ?? 0) : 0
+            let bluetoothLevel = online ? (bleSession?.bluetoothSignalLevel ?? model.voble.bluetoothSignalLevel ?? 1) : 0
             let bluetoothRSSI = online ? (bleSession?.bluetoothRSSI ?? model.voble.bluetoothRSSI) : nil
             let batteryTint: Color = {
                 guard let percent = effectivePercent else { return .secondary }

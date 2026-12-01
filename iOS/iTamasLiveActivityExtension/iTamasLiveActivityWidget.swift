@@ -63,7 +63,7 @@ struct iTamasLiveActivityWidget: Widget {
                         HStack(spacing: 6) {
                             if state.phase != .offline && state.bluetoothOnline == true {
                                 HStack(spacing: 3) {
-                                    bluetoothBars(level: state.bluetoothSignalLevel ?? 0, compact: true)
+                                    bluetoothBars(level: state.bluetoothSignalLevel ?? (state.bluetoothOnline == true ? 1 : 0), compact: true)
                                     if let rssi = state.bluetoothRSSI {
                                         Text("\(rssi) dBm")
                                             .font(.system(size: 10, weight: .semibold))
@@ -342,7 +342,7 @@ struct iTamasLiveActivityWidget: Widget {
                 } else if state.bluetoothOnline == true {
                     HStack(spacing: 4) {
                         BluetoothIcon(color: .blue)
-                        bluetoothBars(level: state.bluetoothSignalLevel ?? 0, compact: false)
+                        bluetoothBars(level: state.bluetoothSignalLevel ?? (state.bluetoothOnline == true ? 1 : 0), compact: false)
                         if let rssi = state.bluetoothRSSI {
                             Text("\(rssi) dBm")
                                 .font(.caption2.weight(.semibold))
@@ -534,7 +534,7 @@ struct iTamasLiveActivityWidget: Widget {
                     Text(agent.batteryPercent.map { "\($0)%" } ?? "—")
                         .font(.system(size: compact ? 8.5 : 9.5, weight: .medium).monospacedDigit())
                     if agent.bluetoothOnline {
-                        bluetoothBars(level: agent.bluetoothSignalLevel ?? 0, compact: compact)
+                        bluetoothBars(level: agent.bluetoothSignalLevel ?? (agent.bluetoothOnline ? 1 : 0), compact: compact)
                     }
                 }
                 .foregroundStyle(.white.opacity(0.62))
@@ -637,7 +637,7 @@ struct iTamasLiveActivityWidget: Widget {
                 HStack(spacing: 5) {
                     if state.bluetoothOnline == true {
                         BluetoothIcon(color: .blue)
-                        bluetoothBars(level: state.bluetoothSignalLevel ?? 0, compact: false)
+                        bluetoothBars(level: state.bluetoothSignalLevel ?? (state.bluetoothOnline == true ? 1 : 0), compact: false)
                     }
                     signalBars(state: state)
                 }
@@ -689,7 +689,7 @@ struct iTamasLiveActivityWidget: Widget {
             Spacer(minLength: 3)
             if state.bluetoothOnline == true {
                 Image(systemName: "bluetooth").font(.caption2.weight(.semibold))
-                bluetoothBars(level: state.bluetoothSignalLevel ?? 0, compact: false)
+                bluetoothBars(level: state.bluetoothSignalLevel ?? (state.bluetoothOnline == true ? 1 : 0), compact: false)
             }
         }
         .font(.caption2.weight(.medium))
@@ -904,7 +904,7 @@ struct iTamasLiveActivityWidget: Widget {
     private func signalBars(state: iTamasCallActivityAttributes.ContentState) -> some View {
         let strength: Int
         if state.bluetoothOnline == true {
-            strength = min(4, max(0, state.bluetoothSignalLevel ?? 0))
+            strength = min(4, max(0, state.bluetoothSignalLevel ?? 1))
         } else {
             let measured = state.signalDBM ?? -120
             if measured >= -79 {

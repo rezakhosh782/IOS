@@ -369,6 +369,19 @@ extension VoBLERadioController {
         completion?(nil)
     }
 
+    var authorizedAccessoryIDs: [UUID] {
+#if canImport(AccessorySetupKit)
+        if #available(iOS 18.0, *) {
+            return (accessorySetupStorage as? VoBLEAccessorySetupManager)?.authorizedIDs ?? []
+        }
+#endif
+        return []
+    }
+
+    func hasAuthorizedAccessory(_ id: UUID) -> Bool {
+        authorizedAccessoryIDs.contains(id)
+    }
+
     func removeAuthorizedAccessories() {
 #if canImport(AccessorySetupKit)
         if #available(iOS 18.0, *) {
@@ -437,6 +450,10 @@ private final class VoBLEAccessorySetupManager {
                 sym.draw(in: rect)
             }
         }
+    }
+
+    var authorizedIDs: [UUID] {
+        session.accessories.compactMap(\.bluetoothIdentifier)
     }
 
     func removeAllAccessories() {

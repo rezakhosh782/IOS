@@ -1598,7 +1598,7 @@ struct iTamasSettingsView: View {
                 }
             }
             Section {
-                Text(L10n.t("Android also needs to check phone, text and Shizuku／Root Audio Bridge Authorization. Verify on Call Audio Bridge Two way audio."))
+                Text(L10n.t("Android also needs to check phone, text and iTamas／Root Audio Bridge Authorization. Verify on Call Audio Bridge Two way audio."))
                 link(.diagnostics, "stethoscope")
             }
         }.task { await readNotificationPermission() }

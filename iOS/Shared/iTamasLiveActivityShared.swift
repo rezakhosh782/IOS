@@ -269,10 +269,11 @@ extension iTamasCallActivityAttributes.ContentState {
 
 enum BluetoothProximitySignal {
     static func level(forRSSI rssi: Int) -> Int {
-        if rssi >= -55 { return 4 }
-        if rssi >= -65 { return 3 }
-        if rssi >= -75 { return 2 }
-        if rssi >= -85 { return 1 }
+        guard rssi < 0 && rssi != 127 else { return 0 }
+        if rssi >= -60 { return 4 }
+        if rssi >= -72 { return 3 }
+        if rssi >= -84 { return 2 }
+        if rssi >= -95 { return 1 }
         return 0
     }
 }
