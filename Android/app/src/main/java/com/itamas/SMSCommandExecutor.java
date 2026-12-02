@@ -25,19 +25,10 @@ public final class SMSCommandExecutor {
         String send(String destination, String body, int subscriptionId);
     }
 
-    interface RootSender {
-        String send(String destination, String body, int subscriptionId);
-    }
-
     private static volatile PrivilegedSender privilegedSender;
-    private static volatile RootSender rootSender;
 
     static void setPrivilegedSender(PrivilegedSender sender) {
         privilegedSender = sender;
-    }
-
-    static void setRootSender(RootSender sender) {
-        rootSender = sender;
     }
 
     private SMSCommandExecutor() {}
@@ -76,22 +67,6 @@ public final class SMSCommandExecutor {
 
             if (subscriptionID == SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
                 return AgentCommandDispatcher.Result.failure("Please on Android SIM Select Default SMS in Card Settings SIM");
-            }
-            RootSender root = rootSender;
-            if (root != null) {
-                String result = root.send(destination, command.message, subscriptionID);
-                if (result != null && result.startsWith("ok:")) {
-                    int segments = segments(result);
-                    BridgeLog.info("sms_send_root accepted segments=" + segments);
-                    return AgentCommandDispatcher.Result.success(segments);
-                }
-                if (!SMSPrivilegedResult.mayFallback(result)) {
-                    BridgeLog.info("sms_send_root_unconfirmed no_fallback=true failure_class="
-                            + SMSPrivilegedResult.diagnosticClass(result));
-                    return AgentCommandDispatcher.Result.failure(SMSPrivilegedResult.failureMessage(result));
-                }
-                BridgeLog.info("sms_send_root_fallback failure_class="
-                        + SMSPrivilegedResult.diagnosticClass(result));
             }
             PrivilegedSender privileged = privilegedSender;
             if (privileged != null) {

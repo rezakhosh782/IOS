@@ -22,9 +22,10 @@ record AudioWatchdogSnapshot(boolean muted, int volume, int mode, boolean speake
             int minimum = Integer.parseInt(fields.getOrDefault("minimum_volume", "-1"));
             if (minimum < -1 || minimum > 1000) throw new IllegalArgumentException();
             String evidence = java.util.List.of("pcm_event", "pcm_initialized", "pcm_capture", "pcm_route",
+                    "pcm_profile", "pcm_pstn_interceptable", "pcm_audio_mode", "pcm_mode_redirect",
                     "pcm_down_bytes", "pcm_down_peak", "pcm_up_bytes", "pcm_up_peak", "output_policy",
                     "pcm_failure", "pcm_error_phase", "pcm_error_code", "pcm_error_class", "pcm_failure_count").stream()
-                .filter(key -> fields.getOrDefault(key, "").matches("[a-zA-Z0-9_.$]{1,64}"))
+                .filter(key -> fields.getOrDefault(key, "").matches("[-a-zA-Z0-9_.$]{1,64}"))
                 .map(key -> key + "=" + fields.get(key)).collect(java.util.stream.Collectors.joining(" "));
             return new AudioWatchdogSnapshot(bool(fields, "muted"), volume, mode,
                     bool(fields, "speaker"), bool(fields, "pcm"), evidence, minimumPolicy, minimum, captureSafe, "preserve_volume".equals(fields.get("output_policy")));

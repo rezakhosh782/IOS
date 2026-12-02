@@ -3,13 +3,7 @@ package com.itamas;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-import java.net.Inet4Address;
-import java.net.InetAddress;
-import java.net.NetworkInterface;
-import java.util.Enumeration;
-
 public final class AppConfig {
-    public static final String DEFAULT_ENDPOINT = "http://10.185.5.25:8575";
     public static final String MODE_REMOTE_SILENT = "remote_silent";
     public static final String MODE_LOCAL_AND_PUSH = "local_and_push";
     private static final String FILE = "control";
@@ -17,28 +11,12 @@ public final class AppConfig {
     private AppConfig() {}
 
     public static String endpoint(Context context) {
-		if (RuntimeMode.isStandalone(context)) return "embedded://agent";
-		String discovered = discoverAVFEndpoint();
-		if (!discovered.isEmpty()) {
-            BridgeLog.debug("agent_endpoint_discovered source=avf endpoint=" + discovered);
-            return discovered;
-        }
-        String fallback = preferences(context).getString("endpoint", DEFAULT_ENDPOINT);
-        if (fallback != null && fallback.endsWith(":7575")) {
-            fallback = fallback.substring(0, fallback.length() - 5) + ":8575";
-        }
-        BridgeLog.debug("agent_endpoint_selected source=saved endpoint=" + fallback);
-        return fallback;
+        return "embedded://agent";
     }
 
     public static String token(Context context) {
-        if (RuntimeMode.isStandalone(context)) return "standalone-in-process";
-        return preferences(context).getString("token", "");
+        return "standalone-in-process";
     }
-
-	public static String installerEndpoint(Context context) {
-		return AVFNetworkPolicy.installerEndpointForAgent(endpoint(context));
-	}
 
     public static String callAudioVolumeSelection(Context context) {
         String value = preferences(context).getString("call_audio_volume", "auto");
@@ -60,8 +38,7 @@ public final class AppConfig {
     }
 
     public static boolean configured(Context context) {
-        if (RuntimeMode.isStandalone(context)) return true;
-        return !token(context).isEmpty();
+        return true;
     }
 
     public static boolean debugEnabled(Context context) {
@@ -75,53 +52,17 @@ public final class AppConfig {
     public static void setMode(Context context, String mode) {
         String normalized = MODE_LOCAL_AND_PUSH.equals(mode) ? MODE_LOCAL_AND_PUSH : MODE_REMOTE_SILENT;
         preferences(context).edit().putString("mode", normalized).apply();
-        if (RuntimeMode.isStandalone(context)) StandaloneAgentService.start(context);
+        StandaloneAgentService.start(context);
         BridgeLog.info("call_mode_changed mode=" + normalized);
     }
 
     public static void save(Context context, String endpoint, String token, String mode) {
-        if (RuntimeMode.isStandalone(context)) {
-            String normalizedMode = MODE_LOCAL_AND_PUSH.equals(mode) ? MODE_LOCAL_AND_PUSH : MODE_REMOTE_SILENT;
-            preferences(context).edit().putString("mode", normalizedMode).apply();
-            StandaloneAgentService.start(context);
-            return;
-        }
-        String normalizedEndpoint = endpoint == null ? "" : endpoint.trim();
-        if (!AVFNetworkPolicy.isAgentEndpoint(normalizedEndpoint)) {
-            throw new IllegalArgumentException("Agent must use AVF private HTTP address");
-        }
-		while (normalizedEndpoint.endsWith("/")) normalizedEndpoint = normalizedEndpoint.substring(0, normalizedEndpoint.length() - 1);
-        if (token == null || token.trim().length() < 24) {
-            throw new IllegalArgumentException("Control token at least 24 characters");
-        }
         String normalizedMode = MODE_LOCAL_AND_PUSH.equals(mode) ? MODE_LOCAL_AND_PUSH : MODE_REMOTE_SILENT;
-        preferences(context).edit()
-                .putString("endpoint", normalizedEndpoint)
-                .putString("token", token.trim())
-                .putString("mode", normalizedMode)
-                .apply();
+        preferences(context).edit().putString("mode", normalizedMode).apply();
+        StandaloneAgentService.start(context);
     }
 
     private static SharedPreferences preferences(Context context) {
         return context.getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }
-
-	static String discoverAVFEndpoint() {
-		try {
-			NetworkInterface avf = NetworkInterface.getByName("avf_tap_fixed");
-			if (avf == null || !avf.isUp()) return "";
-			Enumeration<InetAddress> addresses = avf.getInetAddresses();
-			while (addresses.hasMoreElements()) {
-				InetAddress address = addresses.nextElement();
-				if (address instanceof Inet4Address) {
-					String endpoint = AVFNetworkPolicy.agentEndpoint(address.getHostAddress());
-					if (!endpoint.isEmpty()) return endpoint;
-				}
-			}
-		} catch (Exception error) {
-			// Interfaces may briefly not exist during VM startup; last saved address is reserved as fallback.
-			BridgeLog.debug("avf_endpoint_discovery_failed error=" + error.getClass().getSimpleName());
-		}
-		return "";
-	}
 }

@@ -62,7 +62,7 @@ public final class iTamasInCallService extends InCallService {
         };
         callbacks.put(call, callback);
         call.registerCallback(callback);
-        AgentWatchdogService.start(this);
+        StandaloneAgentService.start(this);
         emit(call, call.getState());
         if ("incoming".equals(direction(call)) && call.getState() == Call.STATE_RINGING) {
             showFullScreenIncoming(callId);

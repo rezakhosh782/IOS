@@ -369,8 +369,15 @@ public final class PhoneAudioBridge {
 
     private static void streamCallAudio(Socket client, long started, BridgeStats stats)
             throws Exception {
-        // Keep AirSIM's VOICE_DOWNLINK path primary for answered calls. PSTN
-        // redirection is attempted only when that endpoint fails before READY.
+        // Prefer Android 13+ PSTN call audio redirection (iTell method) first so
+        // AudioPolicyManager decouples the local speaker/earpiece in MODE_CALL_REDIRECT
+        // while delivering full-volume downlink. Fall back to VOICE_DOWNLINK if unsupported.
+        boolean pstnAttempted = false;
+        if (directAudioEnabled()) {
+            emit(started, "pstn_probe", PstnAudioEndpoints.probeFields());
+            pstnAttempted = true;
+            if (streamRedirectedAudio(client, started, stats)) return;
+        }
         // Only the synchronous handshake callback mutates this phase holder.
         String[] phase = {"buffer_sizes"};
         try {
@@ -509,7 +516,7 @@ public final class PhoneAudioBridge {
                 }
             }
         } catch (Exception | LinkageError error) {
-            if (directAudioEnabled() && !"send_ready".equals(phase[0])
+            if (directAudioEnabled() && !pstnAttempted && !"send_ready".equals(phase[0])
                     && !"stream_audio".equals(phase[0])) {
                 Map<String, Object> evidence = new LinkedHashMap<>();
                 evidence.put("attempted", "voice_downlink");
@@ -559,6 +566,7 @@ public final class PhoneAudioBridge {
             Map<String, Object> evidence = new LinkedHashMap<>();
             evidence.put("attempted", "pstn_redirection");
             evidence.put("next", "legacy_telephony");
+            evidence.putAll(PstnAudioEndpoints.probeFields());
             evidence.putAll(new AudioStartupFailure(phase, unavailable).diagnosticFields());
             emit(started, "direct_audio_fallback", evidence);
             return false;
@@ -566,9 +574,18 @@ public final class PhoneAudioBridge {
         // Fallback is only allowed before READY. Never splice two backends into a live stream.
         try (PstnAudioEndpoints endpoints = opened) {
             stats.resetAudio();
-            emit(started, "audio_profile", Map.of("profile", "direct_pstn_redirection",
-                    "wire_rate", SAMPLE_RATE, "capture_rate", SAMPLE_RATE,
-                    "playback_rate", SAMPLE_RATE, "playback_channels", 1));
+            Map<String, Object> profile = new LinkedHashMap<>();
+            profile.put("profile", "direct_pstn_redirection");
+            profile.put("wire_rate", SAMPLE_RATE);
+            profile.put("capture_rate", SAMPLE_RATE);
+            profile.put("playback_rate", SAMPLE_RATE);
+            profile.put("playback_channels", 1);
+            profile.put("pstn_interceptable", "yes");
+            profile.put("audio_mode", endpoints.effectiveMode);
+            profile.put("audio_mode_before", endpoints.initialMode);
+            profile.put("mode_redirect", endpoints.modeRedirectApplied ? "yes" : "no");
+            profile.put("mode_redirect_error", endpoints.modeRedirectError);
+            emit(started, "audio_profile", profile);
             BridgeProtocol.writeReady(client.getOutputStream());
             emit(started, "client_ready", Map.of("result", "audio_initialized", "route_verified", false));
             AtomicBoolean running = new AtomicBoolean(true);

@@ -118,9 +118,8 @@ final class StandaloneAgentGateway {
     void sendSMSEvent(String json) throws Exception {
         JSONObject event = new JSONObject(json);
         com.itamas.voble.VoBLEGatewayService.publishSMS(context, event);
-        if (smsStore.add(event, store.configured() && store.cloudEnabled())) {
+        if (smsStore.add(event, false)) {
             agentEvents.advance();
-            if (store.configured() && store.cloudEnabled()) StandaloneAgentService.start(context);
         }
     }
 
@@ -153,21 +152,7 @@ final class StandaloneAgentGateway {
             case "/api/push/register" -> ok(registerPairing(input.toString()));
             case "/api/push/mode" -> ok(store.setCloudEnabled(
                     input.optBoolean("enabled", false)).toString());
-            case "/api/calls/resolve" -> {
-                // This new endpoint requires the complete push identity. Do not
-                // inherit the legacy cloud-command default generation of 1.
-                long requestedGeneration;
-                try { requestedGeneration = Long.parseLong(input.optString("generation", "")); }
-                catch (NumberFormatException invalid) { yield error(409, "cloud_call_identity_mismatch"); }
-                if (requestedGeneration <= 0) yield error(409, "cloud_call_identity_mismatch");
-                String resolved = StandaloneCloudMediaManager.get(context).androidCallIDFor(input);
-                synchronized (callsLock) {
-                    if (resolved.isEmpty() || activeCall == null
-                            || !resolved.equals(activeCall.optString("android_id")))
-                        yield error(409, "cloud_call_identity_mismatch");
-                    yield ok(callSnapshot().toString());
-                }
-            }
+            case "/api/calls/resolve" -> error(409, "cloud_call_identity_mismatch");
             case "/api/calls/dial" -> command("dial", "", input.optString("number", ""), "",
                     input.optString("sim_account", ""));
             case "/api/calls/answer" -> command("answer", localCallTarget("answer", input), "", "");
@@ -268,14 +253,8 @@ final class StandaloneAgentGateway {
                     ? "end" : command.optString("action", "");
             default -> "";
         };
-        String callID = CloudCallTarget.requiresIdentity(type)
-                ? StandaloneCloudMediaManager.get(context).androidCallIDFor(command.optJSONObject("call"))
-                : "dial".equals(action) || "send_sms".equals(action)
-                    ? "" : CallRepository.idForAction(action);
-        if (CloudCallTarget.requiresIdentity(type) && callID.isBlank()) {
-            return rememberCommand(commandKey,new JSONObject().put("command_id",commandID)
-                    .put("status","failed").put("error","call_mismatch"));
-        }
+        String callID = "dial".equals(action) || "send_sms".equals(action)
+                ? "" : CallRepository.idForAction(action);
         AgentCommand local = new AgentCommand(commandID, action, callID,
                 command.optString("number", ""), command.optString("message", ""),
                 command.optString("sim_account", ""));
@@ -292,10 +271,6 @@ final class StandaloneAgentGateway {
                 if ("send_sms".equals(action)) detail.put("sent", true).put("segments", result.segments());
                 else if ("dial".equals(action)) {
                     detail.put("dialing", true).put("android_confirmed", true);
-                    // This uncached path runs once per command. Replayed completions must not
-                    // restart media, replace its ownership observation, or resurrect ended calls.
-                    StandaloneCloudMediaManager.get(context).startOutgoing(command.optJSONObject("call"), outgoing);
-                    handedToMedia = true;
                 }
                 else if ("answer".equals(action)) detail.put("answered", true).put("android_confirmed", true);
                 else if ("end".equals(action) || "reject".equals(action)) detail.put("ended", true).put("android_confirmed", true);

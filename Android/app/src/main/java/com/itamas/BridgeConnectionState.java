@@ -59,17 +59,12 @@ public final class BridgeConnectionState {
             // Selection is a pairing workflow, not a permanent exclusion of the
             // other transport. Automatic fallback needs both listeners alive.
             .putBoolean("wlan", true).putBoolean("ble", true).commit();
-        if (wlan) {
-            VoWLANGatewayService.start(context);
-        } else {
-            com.itamas.voble.VoBLEGatewayService.start(context);
-        }
+        com.itamas.voble.VoBLEGatewayService.start(context);
     }
     public static void disconnect(Context context) {
         context.getSharedPreferences("bridge_connection", Context.MODE_PRIVATE).edit()
             .putBoolean("wlan", false).putBoolean("ble", false).commit();
         clear();
-        context.stopService(new Intent(context, VoWLANGatewayService.class));
         context.stopService(new Intent(context, com.itamas.voble.VoBLEGatewayService.class));
     }
 }

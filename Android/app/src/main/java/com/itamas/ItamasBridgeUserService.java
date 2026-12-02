@@ -65,7 +65,6 @@ public final class ItamasBridgeUserService extends Binder {
         sourceApk = context.getApplicationInfo().sourceDir;
         packageName = context.getPackageName();
         standalonePCM = RuntimeMode.isStandalone(context);
-        grantHistoryPermissionsAsync();
         Log.i(TAG, ("created uid=" + Process.myUid()).replaceAll("[\\x{2E80}-\\x{9FFF}\\x{F900}-\\x{FAFF}\\x{20000}-\\x{323AF}]+", "[external text]"));
     }
 
@@ -120,8 +119,6 @@ public final class ItamasBridgeUserService extends Binder {
                 case PrivilegedBridgeProtocol.TRANSACTION_SMS_PREFLIGHT -> smsPreflight();
                 case PrivilegedBridgeProtocol.TRANSACTION_RESOLVE_SMS_SUBSCRIPTION ->
                         resolveSmsSubscription(data.readString());
-                case PrivilegedBridgeProtocol.TRANSACTION_RECENT_SMS ->
-                        recentSms(data.readLong(), data.readLong(), data.readInt());
                 default -> null;
             };
             } finally {
@@ -272,45 +269,6 @@ public final class ItamasBridgeUserService extends Binder {
             return Integer.toString(subscription);
         } catch (Exception error) { return "-1"; }
         finally { Binder.restoreCallingIdentity(identity); }
-    }
-
-    private String recentSms(long afterId, long cutoffMillis, int limit) {
-        if (serviceContext == null) return "error:no_context";
-        int boundedLimit = Math.max(1, Math.min(200, limit));
-        try {
-            String[] projection = {BaseColumns._ID, Telephony.Sms.ADDRESS,
-                    Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.DATE_SENT, "sub_id"};
-            String selection;
-            String[] args;
-            if (afterId >= 0) {
-                selection = BaseColumns._ID + " > ?";
-                args = new String[]{Long.toString(afterId)};
-            } else {
-                selection = Telephony.Sms.DATE + " >= ?";
-                args = new String[]{Long.toString(cutoffMillis)};
-            }
-            Uri uri = Telephony.Sms.Inbox.CONTENT_URI.buildUpon()
-                    .appendQueryParameter("limit", Integer.toString(boundedLimit)).build();
-            // A ContentResolver is rejected in this app_process; read the way `content` does.
-            return ShellProviderQuery.query(uri.getAuthority(), uri, projection, selection, args,
-                    BaseColumns._ID + " ASC", cursor -> {
-                if (cursor == null) return "error:provider";
-                JSONArray rows = new JSONArray();
-                while (cursor.moveToNext() && rows.length() < boundedLimit) {
-                    rows.put(new JSONObject()
-                            .put("id", cursor.getLong(0))
-                            .put("address", cursor.getString(1) == null ? "" : cursor.getString(1))
-                            .put("body", cursor.getString(2) == null ? "" : cursor.getString(2))
-                            .put("date", cursor.getLong(3))
-                            .put("date_sent", cursor.getLong(4))
-                            .put("sub_id", cursor.getInt(5)));
-                }
-                return rows.toString();
-            });
-        } catch (Exception error) {
-            Log.w(TAG, ("itamas_sms_inbox_failed type=" + error.getClass().getSimpleName()).replaceAll("[\\x{2E80}-\\x{9FFF}\\x{F900}-\\x{FAFF}\\x{20000}-\\x{323AF}]+", "[external text]"));
-            return "error:" + error.getClass().getSimpleName();
-        }
     }
 
     private String ensureBridgeStarted() throws IOException {
@@ -491,7 +449,7 @@ public final class ItamasBridgeUserService extends Binder {
     }
 
     private String setLocalOutputMuted(boolean muted, String transport) throws Exception {
-        return setLocalOutputMuted(muted, transport, "mute");
+        return setLocalOutputMuted(muted, transport, "minimum_nonzero_volume");
     }
 
     private String setLocalOutputMuted(boolean muted, String transport, String policy) throws Exception {
@@ -550,26 +508,6 @@ public final class ItamasBridgeUserService extends Binder {
         }
     }
 
-    private void grantHistoryPermissionsAsync() {
-        String pkg = packageName;
-        if (pkg == null || pkg.isEmpty()) return;
-        Thread t = new Thread(() -> {
-            for (String perm : new String[]{
-                    "android.permission.READ_CALL_LOG",
-                    "android.permission.WRITE_CALL_LOG",
-                    "android.permission.READ_SMS"
-            }) {
-                try {
-                    java.lang.Process p = new ProcessBuilder("/system/bin/pm", "grant", pkg, perm)
-                            .redirectErrorStream(true).start();
-                    p.waitFor(2, TimeUnit.SECONDS);
-                } catch (Throwable ignored) { }
-            }
-        }, "itamas-grant-history");
-        t.setDaemon(true);
-        t.start();
-    }
-
     private LocalOutputMuteController.Backend audioBackend() throws Exception {
         AudioManager audio = shellAudioManager();
         return new LocalOutputMuteController.Backend() {
@@ -594,7 +532,32 @@ public final class ItamasBridgeUserService extends Binder {
             }
             public void setSpeakerphoneOff() throws Exception {
                 audioOperations.run(() -> {
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        try {
+                            android.media.AudioDeviceInfo current = audio.getCommunicationDevice();
+                            if (current != null && current.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+                                audio.clearCommunicationDevice();
+                            }
+                            if (audio.isSpeakerphoneOn()
+                                    || (current != null && current.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)) {
+                                for (android.media.AudioDeviceInfo candidate : audio.getAvailableCommunicationDevices()) {
+                                    if (candidate.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
+                                        audio.setCommunicationDevice(candidate);
+                                        break;
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) { }
+                    }
                     if (audio.isSpeakerphoneOn()) audio.setSpeakerphoneOn(false);
+                    return null;
+                });
+            }
+            public void restoreSpeakerphone() throws Exception {
+                if (Build.VERSION.SDK_INT < 31) return;
+                audioOperations.run(() -> {
+                    try { audio.clearCommunicationDevice(); }
+                    catch (Throwable ignored) { }
                     return null;
                 });
             }
@@ -629,6 +592,18 @@ public final class ItamasBridgeUserService extends Binder {
         };
     }
 
+    private static boolean isSpeakerOutputActive(AudioManager audio) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                android.media.AudioDeviceInfo current = audio.getCommunicationDevice();
+                if (current != null) {
+                    return current.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
+                }
+            } catch (Throwable ignored) { }
+        }
+        return audio.isSpeakerphoneOn();
+    }
+
     private static int audibleCallVolume(AudioManager audio) throws Exception {
         if (!audio.isStreamMute(AudioManager.STREAM_VOICE_CALL))
             return audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL);
@@ -650,7 +625,7 @@ public final class ItamasBridgeUserService extends Binder {
                     || (callOutputPolicyMute != null && callOutputPolicyMute.applied()))
                 + " volume=" + (outputMute != null && outputMute.usesMinimumVolume()
                     ? audibleCallVolume(audio) : audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL))
-                + " mode=" + audio.getMode() + " speaker=" + audio.isSpeakerphoneOn()
+                + " mode=" + audio.getMode() + " speaker=" + isSpeakerOutputActive(audio)
                 + " pcm=" + pcmRunning + " output_transport=" + outputStrategy + " output_policy="
                 + outputPolicyDiagnostic()
                 + " " + pcmEvidence.snapshot());

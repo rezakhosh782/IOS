@@ -55,12 +55,7 @@ public final class IncomingSMSReceiver extends BroadcastReceiver {
                         id, sender == null ? "" : sender, content.toString(),
                         Instant.ofEpochMilli(receivedAt).toString(),
                         simSlot(application, intent)));
-                if (RuntimeMode.isStandalone(application)) {
-                    StandaloneAgentGateway.get(application).sendSMSEvent(event.toString());
-                } else {
-                    new StandaloneSMSStore(application).add(event, true);
-                    AgentWatchdogService.start(application);
-                }
+                StandaloneAgentGateway.get(application).sendSMSEvent(event.toString());
                 BridgeLog.info("incoming_sms_queued delivery_id=" + DebugRedactor.safeIdentifier(id));
             } catch (Exception error) {
                 BridgeLog.error("incoming_sms_queue_failed", error);

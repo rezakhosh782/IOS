@@ -10,7 +10,7 @@ public final class BootReceiver extends BroadcastReceiver {
         String action = intent == null ? "" : intent.getAction();
         boolean configured = AppConfig.configured(context);
         BridgeLog.info("boot_receiver action=" + action + " configured=" + configured);
-        if (configured) AgentWatchdogService.start(context);
+        if (configured) StandaloneAgentService.start(context);
         com.itamas.voble.VoBLEGatewayService.start(context);
     }
 }

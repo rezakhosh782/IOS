@@ -46,13 +46,10 @@ public final class DirectBridgeMain {
                 runShellQuiet("device_config", "set_sync_disabled_for_tests", "persistent");
                 runShellQuiet("device_config", "put", "activity_manager", "max_phantom_processes", "2147483647");
                 runShellQuiet("dumpsys", "deviceidle", "whitelist", "+" + args[0]);
-                runShellQuiet("pm", "grant", args[0], "android.permission.READ_CALL_LOG");
-                runShellQuiet("pm", "grant", args[0], "android.permission.WRITE_CALL_LOG");
-                runShellQuiet("pm", "grant", args[0], "android.permission.READ_SMS");
             }, "itamas-direct-hardening");
             hardeningThread.setDaemon(true);
             hardeningThread.start();
-            service = new ItamasBridgeUserService(RootBridgeMain.appContext(args[0]));
+            service = new ItamasBridgeUserService(appContext(args[0]));
             ItamasBridgeUserService active = service;
             Thread serverThread = new Thread(() -> {
             try (ServerSocket server = new ServerSocket(Integer.parseInt(args[1]), 8, InetAddress.getByAddress(new byte[]{127, 0, 0, 1}))) {
@@ -92,7 +89,7 @@ public final class DirectBridgeMain {
                         pool.execute(() -> {
                             try (Socket s = client) {
                                 s.setSoTimeout(25_000);
-                                if (!RootBridgeMain.handle(s, active, token)) {
+                                if (!handle(s, active, token)) {
                                     try { server.close(); } catch (Exception ignored) {}
                                 }
                             } catch (Exception ignored) { /* isolated, authenticated request */ }
@@ -121,6 +118,46 @@ public final class DirectBridgeMain {
         System.exit(0);
     }
 
+    private static boolean handle(Socket client, ItamasBridgeUserService service, String token) throws Exception {
+        BufferedReader reader = new BufferedReader(new InputStreamReader(
+                client.getInputStream(), StandardCharsets.UTF_8));
+        java.io.BufferedWriter writer = new java.io.BufferedWriter(new java.io.OutputStreamWriter(
+                client.getOutputStream(), StandardCharsets.UTF_8));
+        String line = reader.readLine();
+        if (line == null) return true;
+        org.json.JSONObject request = new org.json.JSONObject(line);
+        if (!RootBridgeTransport.sameToken(token, request.optString("token", ""))) {
+            writer.write(new org.json.JSONObject().put("error", "unauthorized").toString());
+            writer.newLine();
+            writer.flush();
+            return true;
+        }
+        org.json.JSONObject response = new org.json.JSONObject();
+        boolean shutdown = "shutdown".equals(request.optString("op", ""));
+        try {
+            if (shutdown) {
+                service.shutdown();
+                response.put("result", "stopped");
+            } else {
+                response.put("result", service.dispatchLocal(request));
+            }
+        } catch (Throwable error) {
+            response.put("error", BridgeFailure.describe(error));
+        }
+        writer.write(response.toString());
+        writer.newLine();
+        writer.flush();
+        return !shutdown;
+    }
+
+    private static android.content.Context appContext(String packageName) throws Exception {
+        Class<?> activityThread = Class.forName("android.app.ActivityThread");
+        Object thread = activityThread.getMethod("currentActivityThread").invoke(null);
+        if (thread == null) thread = activityThread.getMethod("systemMain").invoke(null);
+        android.content.Context system = (android.content.Context) activityThread.getMethod("getSystemContext").invoke(thread);
+        return system.createPackageContext(packageName, 0);
+    }
+
     private static void runShellQuiet(String... command) {
         try {
             Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
@@ -133,8 +170,13 @@ public final class DirectBridgeMain {
     /** Shell may be unable to read an app's /proc stat on some Android builds. */
     private static String readProcessStart(int pid) {
         try {
-            return RootHelperIdentity.startTime(new String(
-                    Files.readAllBytes(new File("/proc/" + pid + "/stat").toPath()), StandardCharsets.UTF_8));
+            String procStat = new String(
+                    Files.readAllBytes(new File("/proc/" + pid + "/stat").toPath()),
+                    StandardCharsets.UTF_8);
+            int end = procStat.lastIndexOf(')');
+            if (end < 0 || end + 2 >= procStat.length()) return "";
+            String[] fields = procStat.substring(end + 2).trim().split("\\s+");
+            return fields.length > 19 && fields[19].matches("[0-9]+") ? fields[19] : "";
         } catch (Exception ignored) { return ""; }
     }
 

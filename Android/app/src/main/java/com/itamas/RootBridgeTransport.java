@@ -149,60 +149,6 @@ final class RootBridgeTransport implements PrivilegedBridgeCoordinator.Transport
         } catch (Exception ignored) { return ""; }
     }
 
-    static RootBridgeTransport start(Context context) throws Exception {
-        int port = 20000 + new SecureRandom().nextInt(30000);
-        String token = randomToken();
-        int ownerPid = android.os.Process.myPid();
-        String ownerStart = RootHelperIdentity.startTime(new String(java.nio.file.Files.readAllBytes(
-                new File("/proc/" + ownerPid + "/stat").toPath()), StandardCharsets.UTF_8));
-        if (ownerStart.isEmpty()) throw new IOException("app process identity unavailable");
-        File tokenFile = new File(context.getNoBackupFilesDir(),
-                "root-bridge-" + UUID.randomUUID() + ".token");
-        try (FileOutputStream out = new FileOutputStream(tokenFile)) {
-            out.write(token.getBytes(StandardCharsets.UTF_8));
-        } catch (IOException error) {
-            tokenFile.delete();
-            throw error;
-        }
-        String apk = context.getApplicationInfo().sourceDir;
-        String command = "CLASSPATH='" + shellEscape(apk)
-                + "' /system/bin/app_process /system/bin com.itamas.RootBridgeMain '"
-                + shellEscape(context.getPackageName()) + "' " + port + " '"
-                + shellEscape(tokenFile.getAbsolutePath()) + "' " + ownerPid + " " + ownerStart;
-        String su = new File("/system/bin/su").canExecute() ? "/system/bin/su" : "su";
-        Process process;
-        try {
-            process = new ProcessBuilder(su, "-c", command)
-                    .redirectErrorStream(true)
-                    .redirectOutput(new File("/dev/null"))
-                    .start();
-        } catch (IOException | RuntimeException error) {
-            tokenFile.delete();
-            throw error;
-        }
-        RootBridgeTransport transport = new RootBridgeTransport(process, port, token, tokenFile);
-        long deadline = SystemClock.elapsedRealtime() + STARTUP_TIMEOUT_MS;
-        while (SystemClock.elapsedRealtime() < deadline) {
-            try {
-                transport.request("status", new JSONObject());
-                // Keep the private file as a lifetime lease. Its removal also stops
-                // the helper if an authenticated shutdown request cannot get through.
-                BridgeLog.info("root_bridge_connected port=" + port);
-                return transport;
-            } catch (Exception error) {
-                if (!process.isAlive()) break;
-                try { Thread.sleep(150); } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-            }
-        }
-        transport.close();
-        //noinspection ResultOfMethodCallIgnored
-        tokenFile.delete();
-        throw new IOException("KernelSU root bridge did not become ready");
-    }
-
     @Override public String startBridge() throws Exception {
         // A removed iTamas daemon may still be releasing the ownership socket.
         // Bounded retry permits that handover without killing its PCM process.

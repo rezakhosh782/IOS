@@ -154,6 +154,8 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
         }
     };
     /** Bluetooth can be toggled after the foreground service starts; retry advertising on STATE_ON. */
+    private final com.itamas.IncomingSMSReceiver incomingSmsReceiver = new com.itamas.IncomingSMSReceiver();
+    private boolean incomingSmsReceiverRegistered;
     private final BroadcastReceiver bluetoothStateReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (intent == null) return;
@@ -295,6 +297,17 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
             BridgeLog.error("voble_bluetooth_receiver_register_failed", error);
         }
         registerInstantMetricsObservers();
+        try {
+            IntentFilter smsFilter = new IntentFilter(android.provider.Telephony.Sms.Intents.SMS_RECEIVED_ACTION);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(incomingSmsReceiver, smsFilter, "android.permission.BROADCAST_SMS", null, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(incomingSmsReceiver, smsFilter, "android.permission.BROADCAST_SMS", null);
+            }
+            incomingSmsReceiverRegistered = true;
+        } catch (RuntimeException error) {
+            BridgeLog.error("voble_sms_receiver_register_failed", error);
+        }
         if (!gatt.start()) {
             boolean hasBluetoothPermissions = gatt.hasBluetoothPermissions();
             BridgeLog.info(hasBluetoothPermissions
@@ -1321,6 +1334,10 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
             unregisterReceiver(bluetoothStateReceiver);
         } catch (RuntimeException ignored) {
             // Already unregistered by the platform during shutdown.
+        }
+        if (incomingSmsReceiverRegistered) {
+            try { unregisterReceiver(incomingSmsReceiver); } catch (RuntimeException ignored) { }
+            incomingSmsReceiverRegistered = false;
         }
         unregisterInstantMetricsObservers();
         controlQueue.shutdownNow();

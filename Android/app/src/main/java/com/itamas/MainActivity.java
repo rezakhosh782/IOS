@@ -67,12 +67,10 @@ public final class MainActivity extends Activity {
     private static final int DEFAULT_APPS_REQUEST = 102;
     private static final int OPTIONAL_SMS_REQUEST = 103;
     private static final int CALL_ACCOUNT_PERMISSION_REQUEST = 104;
-    private static final int ITAMAS_SETUP_REQUEST = 105;
     private static final int DIAGNOSTIC_TXT_REQUEST = 106;
     private static final int CONTACTS_PERMISSION_REQUEST = 109;
     private static final int CALL_LOG_PERMISSION_REQUEST = 110;
     private static final java.util.concurrent.ExecutorService DIAGNOSTIC_WORKER = Executors.newSingleThreadExecutor();
-    private static final String ITAMAS_STARTUP_CHECKED = "itamas_startup_checked";
     private static final String OPTIONAL_SMS_PROMPTED = "optional_sms_prompted";
     private static final java.util.concurrent.ExecutorService SMS_SCAN_WORKER =
             Executors.newSingleThreadExecutor();
@@ -150,7 +148,6 @@ public final class MainActivity extends Activity {
     private TextView homeAudioSetupButton;
     private TextView callsFeatureStatus, messagesFeatureStatus, audioFeatureStatus;
     private long connectingUntil;
-    private ImageView pairingQR, bleQR;
     private TextView blePairingInstruction, blePairingSubtitle;
     private String lastBLEQR = "";
     private final Runnable connectionRefresh = new Runnable() {
@@ -179,20 +176,12 @@ public final class MainActivity extends Activity {
     private EditText token;
     private EditText number;
     private ImageView dialAction;
-    private EditText rangesInput;
     private EditText feedbackDescription;
     private EditText feedbackRemark;
     private String selectedMode;
     private TextView status;
     private TextView itamasStatus;
-    private RadioGroup privilegeChannelGroup;
-    private final java.util.Map<Integer, PrivilegeChannelPreference.Channel> privilegeChannelIDs
-            = new java.util.LinkedHashMap<>();
-    private boolean updatingPrivilegeChannel;
-	private TextView installerStatus;
-    private TextView pairingStatus;
-    private TextView pairingCodeView;
-    private TextView pairingCountdownView;
+
     private TextView voBLEPairingCodeView;
     private TextView voBLEClearCredentialButton;
     private boolean voBLEAuthenticationVisible;
@@ -214,23 +203,17 @@ public final class MainActivity extends Activity {
 	private boolean cloudEnabled;
 	private boolean cloudRelayConfigured;
 	private String cloudLastError = "";
-	private boolean avfStartupPromptShown;
 	private boolean crashPromptShown;
-    private ItamasStartupPolicy itamasStartupPolicy;
     private boolean startupSetupPending;
     private boolean startupSetupInFlight;
     private boolean startupSetupCompleted;
     private boolean directSetupPromptedThisLaunch;
     private final long activityCreatedAtMs = android.os.SystemClock.elapsedRealtime();
-    private AlertDialog itamasStartupDialog;
     private final Runnable startupSetup = () -> {
         if (startupSetupPending) continueStartupSetup();
     };
 
-    private PairingServer pairingServer;
-    private CountDownTimer pairingCountdown;
-    private String pairingCode = "";
-    private long pairingExpiresAt;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable debugRefresh = new Runnable() {
         @Override public void run() {
@@ -261,8 +244,6 @@ public final class MainActivity extends Activity {
         getWindow().getDecorView().setLayoutDirection(AppLocalization.isPersian() ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         appUpdates = new AppUpdatePresenter(this, () -> resumed && startupSetupCompleted
                 && !startupSetupPending && !startupSetupInFlight && CallRepository.firstId().isEmpty());
-        itamasStartupPolicy = new ItamasStartupPolicy(
-                state != null && state.getBoolean(ITAMAS_STARTUP_CHECKED, false));
         pcmStatusPoller = new LiveStatusPoller(() -> {
             ItamasBridgeManager bridge = ItamasBridgeManager.get(this);
             bridge.refreshBridgeStatus();
@@ -590,7 +571,6 @@ public final class MainActivity extends Activity {
         privilegeHealthTile = null;
         agentHealthTile = null; pushHealthTile = null;
         itamasStatus = null;
-        privilegeChannelGroup = null;
         audioCompatibilityTitle = null;
         audioCompatibilityDetails = null;
         contactsRows = null; contactsSearch = null;
@@ -1111,7 +1091,6 @@ public final class MainActivity extends Activity {
                 darkMode ? Color.argb(38, 244, 63, 94) : Color.argb(22, 244, 63, 94),
                 16, Color.argb(darkMode ? 95 : 70, 244, 63, 94), 1));
         disconnect.setOnClickListener(ignored -> {
-            stopPairingServer();
             BridgeConnectionState.disconnect(this);
             connectingUntil = 0;
             renderConnectionState();
@@ -1600,23 +1579,16 @@ public final class MainActivity extends Activity {
         ble = true;
         if (bottomBar.getVisibility() != View.GONE) detailReturnPage = currentPage;
         // Re-enable both discovery listeners after an explicit Disconnect.
-        BridgeConnectionState.connect(this, !ble);
+        BridgeConnectionState.connect(this, false);
         com.itamas.voble.VoBLEGatewayService.start(this);
-        VoWLANGatewayService.start(this);
         connectingUntil = android.os.SystemClock.elapsedRealtime() + 30_000;
         handler.removeCallbacks(voBLEAuthenticationRefresh);
-        voBLEAuthenticationVisible = ble;
+        voBLEAuthenticationVisible = true;
         bottomBar.setVisibility(View.GONE);
         contentHost.removeAllViews();
         pairingAnimation = null; pairingConnectionHint = null;
-        if (ble) {
-            com.itamas.voble.VoBLEGatewayService.start(this);
-            contentHost.addView(voBLEAuthenticationPage(), new FrameLayout.LayoutParams(-1, -1));
-            handler.post(voBLEAuthenticationRefresh);
-        } else {
-            contentHost.addView(pairingPage(), new FrameLayout.LayoutParams(-1, -1));
-            startPairing();
-        }
+        contentHost.addView(voBLEAuthenticationPage(), new FrameLayout.LayoutParams(-1, -1));
+        handler.post(voBLEAuthenticationRefresh);
     }
 
     private View callsPage() {
@@ -1903,7 +1875,7 @@ public final class MainActivity extends Activity {
 
     private void changeAppearance(boolean dark) {
         if (darkMode == dark) return;
-        EditText[] fields = {endpoint, token, number, rangesInput, feedbackDescription, feedbackRemark};
+        EditText[] fields = {endpoint, token, number, feedbackDescription, feedbackRemark};
         String[] drafts = new String[fields.length];
         for (int i = 0; i < fields.length; i++) {
             if (fields[i] != null) drafts[i] = fields[i].getText().toString();
@@ -1913,7 +1885,7 @@ public final class MainActivity extends Activity {
         configureWindow();
         setContentView(buildShell());
         showPage(currentPage);
-        EditText[] rebuilt = {endpoint, token, number, rangesInput, feedbackDescription, feedbackRemark};
+        EditText[] rebuilt = {endpoint, token, number, feedbackDescription, feedbackRemark};
         for (int i = 0; i < rebuilt.length; i++) {
             if (rebuilt[i] != null && drafts[i] != null) rebuilt[i].setText(drafts[i]);
         }
@@ -1921,7 +1893,7 @@ public final class MainActivity extends Activity {
 
     private void changeLanguage(boolean persian) {
         if (AppLocalization.isPersian() == persian) return;
-        EditText[] fields = {endpoint, token, number, rangesInput, feedbackDescription, feedbackRemark};
+        EditText[] fields = {endpoint, token, number, feedbackDescription, feedbackRemark};
         String[] drafts = new String[fields.length];
         for (int i = 0; i < fields.length; i++)
             if (fields[i] != null) drafts[i] = fields[i].getText().toString();
@@ -1929,7 +1901,7 @@ public final class MainActivity extends Activity {
         getWindow().getDecorView().setLayoutDirection(persian ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         setContentView(buildShell());
         showPage(currentPage);
-        EditText[] rebuilt = {endpoint, token, number, rangesInput, feedbackDescription, feedbackRemark};
+        EditText[] rebuilt = {endpoint, token, number, feedbackDescription, feedbackRemark};
         for (int i = 0; i < rebuilt.length; i++)
             if (rebuilt[i] != null && drafts[i] != null) rebuilt[i].setText(drafts[i]);
     }
@@ -2089,60 +2061,6 @@ public final class MainActivity extends Activity {
         boolean standaloneRuntime = RuntimeMode.isStandalone(this);
         if (settingsSection == 5) systemHealthSection(root);
         if (settingsSection == 7) setupGuide(root, standaloneRuntime);
-        if (settingsSection == 0) {
-            root.addView(sectionTitle(AppLocalization.t("Private Network and Port")), matchWithTop(22));
-            LinearLayout networkCard = card(SURFACE, 22);
-            networkCard.setOrientation(LinearLayout.VERTICAL);
-            networkCard.setPadding(dp(16), dp(16), dp(16), dp(16));
-            networkCard.addView(description(AppLocalization.t("Common private networks and Tailscale are supported. ")
-                    + AppLocalization.t("Add a custom range only if needed.")), matchWithTop(0));
-            rangesInput = new EditText(this);
-            rangesInput.setText(NetworkSettings.rangesText(this));
-            rangesInput.setHint(AppLocalization.t("For example, 30.0.0.0/8, 100.64.0.0/10"));
-            rangesInput.setTextColor(TEXT);
-            rangesInput.setHintTextColor(MUTED);
-            rangesInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-            networkCard.addView(rangesInput, matchWithTop(10));
-
-            networkCard.addView(description(AppLocalization.t("Preferred ports (1024–65535; automatically switch to idle when occupied or restricted,")
-                    + AppLocalization.t("Bonjour notifies the actual port). leave 0 for automatic selection.")), matchWithTop(12));
-            EditText controlInput = portField(AppLocalization.t("VoWLAN control port"), NetworkSettings.controlPort(this));
-            networkCard.addView(controlInput, matchWithTop(8));
-            EditText pcmInput = portField(AppLocalization.t("The VoWLAN Audio Bridge port"), NetworkSettings.pcmPort(this));
-            networkCard.addView(pcmInput, matchWithTop(6));
-            EditText pairingInput = portField(AppLocalization.t("Pairing Port (0 = Automatic)"), NetworkSettings.pairingPort(this));
-            networkCard.addView(pairingInput, matchWithTop(6));
-
-            TextView saveNetwork = primaryButton(AppLocalization.t("Save Network and Port Settings"), BLUE);
-            saveNetwork.setOnClickListener(ignored -> {
-                String text = rangesInput.getText().toString().trim();
-                java.util.List<String> invalid = new java.util.ArrayList<>();
-                for (String item : text.split("[,\\s]+")) {
-                    if (!item.isEmpty() && PrivateNetworkPolicy.parse(item) == null) invalid.add(item);
-                }
-                if (!invalid.isEmpty()) {
-                    toast(AppLocalization.t("Network segment format is invalid:") + String.join(", ", invalid));
-                    return;
-                }
-                int control = parsePort(controlInput, NetworkSettings.DEFAULT_CONTROL_PORT);
-                int pcm = parsePort(pcmInput, NetworkSettings.DEFAULT_PCM_PORT);
-                int pairing = parsePort(pairingInput, NetworkSettings.DEFAULT_PAIRING_PORT);
-                if (control < 0 || pcm < 0 || pairing < 0) {
-                    toast(AppLocalization.t("Ports need to be between 1024–65535, paired ports can be filled 0"));
-                    return;
-                }
-                if (control == pcm) {
-                    toast(AppLocalization.t("Control ports cannot be the same as Audio Bridge ports"));
-                    return;
-                }
-                NetworkSettings.setRangesText(this, text);
-                NetworkSettings.setPorts(this, control, pcm, pairing);
-                VoWLANGatewayService.restartAfterSettingsChange(this);
-                toast(AppLocalization.t("Saved; VoWLAN gateway is restarting by new port"));
-            });
-            networkCard.addView(saveNetwork, matchWithTop(14));
-            root.addView(networkCard, matchWithTop(10));
-        }
         if (settingsSection == 1) {
         root.addView(modeSelector(), matchWithTop(14));
         TextView systemPhone = secondaryButton(AppLocalization.t("Use system Phone as default"));
@@ -2182,12 +2100,12 @@ public final class MainActivity extends Activity {
         volumeCard.setPadding(dp(16), dp(16), dp(16), dp(16));
         volumeCard.addView(description(AppLocalization.t("Controls call volume while sending audio to iPhone.")));
         RadioGroup volumeChoices = new RadioGroup(this);
-        String[] volumeKeys = {"auto", "mute", "minimum", "preserve"};
+        String[] volumeKeys = {"auto", "minimum", "preserve", "mute"};
         String[] volumeLabels = {
-                fa ? "خودکار (قطع کامل صدای اسپیکر اندروید)" : "Automatic (Mute Android speaker & earpiece)",
-                fa ? "قطع کامل صدای اسپیکر اندروید" : "Mute Android speaker completely",
-                fa ? "حداقل صدای ممکن (در صورت قطع صدای طرف مقابل)" : "Minimum nonzero volume (fallback)",
-                fa ? "حفظ صدای فعلی گوشی اندروید" : "Keep Android call volume"
+                fa ? "خودکار (حداقل صدای ممکن + خاموش بودن اسپیکر)" : "Automatic (Minimum volume + speaker off)",
+                fa ? "حداقل صدای ممکن (پیشنهادی برای صدای دوطرفه)" : "Minimum nonzero volume (recommended)",
+                fa ? "حفظ صدای فعلی گوشی اندروید" : "Keep Android call volume",
+                fa ? "قطع کامل صدای اندروید (ممکن است صدای طرف مقابل را قطع کند)" : "Mute completely (may silence remote audio)"
         };
         java.util.Map<Integer, String> volumeIDs = new java.util.HashMap<>();
         for (int index = 0; index < volumeKeys.length; index++) {
@@ -2311,52 +2229,7 @@ public final class MainActivity extends Activity {
         agentCard.addView(save, matchWithTop(12));
         root.addView(agentCard, matchWithTop(10));
 
-		if (!standaloneRuntime) {
-		root.addView(sectionTitle(AppLocalization.t("AVF Linux First Installation")), matchWithTop(22));
-		LinearLayout bootstrapCard = card(SURFACE, 22);
-		bootstrapCard.setOrientation(LinearLayout.VERTICAL);
-		bootstrapCard.setPadding(dp(16), dp(16), dp(16), dp(16));
-		AVFEnvironmentDetector.Snapshot avf = AVFEnvironmentDetector.inspect(this);
-		bootstrapCard.addView(label(avfEnvironmentSummary(avf), 14, TEXT, Gravity.START));
-		TextView installCommand = label(AVFStartupPolicy.installCommand(), 12, MUTED, Gravity.START);
-		installCommand.setTextIsSelectable(true);
-		installCommand.setPadding(0, dp(10), 0, dp(4));
-		bootstrapCard.addView(installCommand);
-		LinearLayout bootstrapActions = row();
-		TextView copyInstall = secondaryButton(AppLocalization.t("Copy one-click install command"));
-		copyInstall.setOnClickListener(ignored -> copyAVFInstallCommand());
-		TextView openLinux = secondaryButton(avf.state() == AVFStartupPolicy.State.RUNNING
-				? AppLocalization.t("Open the Linux Terminal") : AppLocalization.t("Launch the Linux Terminal"));
-		openLinux.setOnClickListener(ignored -> openAVFTerminalOrSettings());
-		bootstrapActions.addView(copyInstall, weightedWithEnd(5));
-		bootstrapActions.addView(openLinux, weightedWithStart(5));
-		bootstrapCard.addView(bootstrapActions, matchWithTop(10));
-		TextView developerOptions = secondaryButton(AppLocalization.t("Open Developer Options"));
-		developerOptions.setOnClickListener(ignored -> AVFEnvironmentActions.openDeveloperOptions(this));
-		bootstrapCard.addView(developerOptions, matchWithTop(10));
-		root.addView(bootstrapCard, matchWithTop(10));
 
-		root.addView(sectionTitle(AppLocalization.t("AVF Agent Management")), matchWithTop(22));
-		LinearLayout installerCard = card(SURFACE, 22);
-		installerCard.setOrientation(LinearLayout.VERTICAL);
-		installerCard.setPadding(dp(16), dp(16), dp(16), dp(16));
-		installerStatus = label(AppLocalization.t("Reading the installerd state..."), 13, MUTED, Gravity.START);
-		installerCard.addView(installerStatus);
-		TextView updateAgent = primaryButton(AppLocalization.t("Check and install the latest agent"), BLUE);
-		updateAgent.setOnClickListener(ignored -> runAgentMaintenance("update"));
-		installerCard.addView(updateAgent, matchWithTop(12));
-		LinearLayout installerActions = row();
-		TextView repairAgent = secondaryButton(AppLocalization.t("Fix the current version"));
-		repairAgent.setOnClickListener(ignored -> runAgentMaintenance("repair"));
-		TextView rollbackAgent = secondaryButton(AppLocalization.t("Roll back the previous version"));
-		rollbackAgent.setTextColor(WARNING);
-		rollbackAgent.setOnClickListener(ignored -> runAgentMaintenance("rollback"));
-		installerActions.addView(repairAgent, weightedWithEnd(5));
-		installerActions.addView(rollbackAgent, weightedWithStart(5));
-		installerCard.addView(installerActions, matchWithTop(10));
-		root.addView(installerCard, matchWithTop(10));
-		refreshInstallerStatus();
-		}
 
         root.addView(sectionTitle(AppLocalization.t("Call audio access")), matchWithTop(22));
         LinearLayout itamasCard = card(SURFACE, 22);
@@ -2398,69 +2271,7 @@ public final class MainActivity extends Activity {
         offlineRow.addView(offlineSwitch);
         itamasCard.addView(offlineRow, matchWithTop(8));
 
-        privilegeChannelGroup = new RadioGroup(this);
-        privilegeChannelGroup.setOrientation(RadioGroup.VERTICAL);
-        privilegeChannelGroup.setId(View.generateViewId());
-        privilegeChannelIDs.clear();
-        PrivilegeChannelPreference.Channel currentChannel = PrivilegeChannelPreference.get(this);
-        for (PrivilegeChannelPreference.Channel channel : PrivilegeChannelPreference.Channel.values()) {
-            if (Build.VERSION.SDK_INT >= 30
-                    && (channel == PrivilegeChannelPreference.Channel.ITAMAS
-                    || channel == PrivilegeChannelPreference.Channel.AUTO)) continue;
-            RadioButton option = new RadioButton(this);
-            option.setText(AppLocalization.t(PrivilegeChannelPreference.label(channel)));
-            option.setTextColor(TEXT);
-            option.setButtonTintList(ColorStateList.valueOf(PRIMARY));
-            option.setId(View.generateViewId());
-            privilegeChannelIDs.put(option.getId(), channel);
-            privilegeChannelGroup.addView(option);
-            if (channel == currentChannel) option.setChecked(true);
-        }
-        LinearLayout itamasActions = row();
-        LinearLayout rootActions = row();
-        privilegeChannelGroup.setOnCheckedChangeListener((group, checkedId) -> {
-            if (updatingPrivilegeChannel) return;
-            PrivilegeChannelPreference.Channel selected = privilegeChannelIDs.get(checkedId);
-            if (selected == null) return;
-            ItamasBridgeManager.get(this).setPrivilegeChannel(selected);
-            itamasActions.setVisibility(selected == PrivilegeChannelPreference.Channel.ITAMAS
-                    || selected == PrivilegeChannelPreference.Channel.AUTO ? View.VISIBLE : View.GONE);
-            rootActions.setVisibility(selected == PrivilegeChannelPreference.Channel.ROOT
-                    || selected == PrivilegeChannelPreference.Channel.AUTO ? View.VISIBLE : View.GONE);
-            refreshItamasStatus();
-            toast(AppLocalization.t("Permission channel switched"));
-        });
-        itamasCard.addView(privilegeChannelGroup, matchWithTop(8));
-
-        itamasActions.setVisibility(currentChannel == PrivilegeChannelPreference.Channel.ITAMAS
-                || currentChannel == PrivilegeChannelPreference.Channel.AUTO ? View.VISIBLE : View.GONE);
-        TextView authorize = secondaryButton(AppLocalization.t("Authorize and launch"));
-        authorize.setOnClickListener(ignored -> {
-            ItamasBridgeManager.get(this).requestPermission();
-            refreshItamasStatus();
-        });
-        TextView open = secondaryButton(AppLocalization.t("Open iTamas"));
-        open.setOnClickListener(ignored -> {
-            ItamasBridgeManager.get(this).openItamas();
-            refreshItamasStatus();
-        });
-        itamasActions.addView(authorize, weightedWithEnd(5));
-        itamasActions.addView(open, weightedWithStart(5));
-        itamasCard.addView(itamasActions, matchWithTop(12));
-
-        rootActions.setVisibility(currentChannel == PrivilegeChannelPreference.Channel.ROOT
-                || currentChannel == PrivilegeChannelPreference.Channel.AUTO ? View.VISIBLE : View.GONE);
-        TextView rootAuth = secondaryButton(AppLocalization.t("Root Authorization / Retry"));
-        rootAuth.setOnClickListener(ignored -> {
-            ItamasBridgeManager.get(this).requestRootPermission();
-            refreshItamasStatus();
-            toast(AppLocalization.t("Requesting Root Authorization"));
-        });
-        TextView refreshChannel = secondaryButton(AppLocalization.t("Refresh Channel Status"));
-        refreshChannel.setOnClickListener(ignored -> refreshItamasStatus());
-        rootActions.addView(rootAuth, weightedWithEnd(5));
-        rootActions.addView(refreshChannel, weightedWithStart(5));
-        itamasCard.addView(rootActions, matchWithTop(10));
+        itamasCard.addView(itamasStatus, matchWithTop(6));
         root.addView(itamasCard, matchWithTop(10));
 
         root.addView(sectionTitle(AppLocalization.t("Phone Role and Diagnosis")), matchWithTop(22));
@@ -2541,13 +2352,9 @@ public final class MainActivity extends Activity {
         installedVersion.addView(installedVersionValue, matchWithTop(1));
         updateCard.addView(installedVersion);
         updateCard.addView(label(AppLocalization.isPersian()
-                ? "نسخه جدید iTamas به‌صورت خودکار بررسی می‌شود. پس از انتشار، اعلان دانلود نمایش داده می‌شود."
-                : "iTamas checks for a new release automatically and offers a download when available.",
+                ? "به‌روزرسانی‌های iTamas به‌صورت دستی نصب می‌شوند."
+                : "iTamas updates are installed manually.",
                 12, TEXT, Gravity.START), matchWithTop(6));
-        updateCard.addView(label(AppUpdatePresenter.configured()
-                ? (AppLocalization.isPersian() ? "منبع انتشار فعال است" : "Release source active")
-                : (AppLocalization.isPersian() ? "در انتظار نشانی انتشار GitHub" : "Waiting for GitHub release address"),
-                11, MUTED, Gravity.START), matchWithTop(5));
         TextView checkUpdate = secondaryButton(AppLocalization.isPersian() ? "بررسی به‌روزرسانی" : "Check for updates");
         checkUpdate.setOnClickListener(v -> appUpdates.check(true));
         updateCard.addView(checkUpdate, matchWithTop(8));
@@ -3070,65 +2877,6 @@ public final class MainActivity extends Activity {
         pairingConnectionHint.setTextColor(connected ? PRIMARY : connecting ? WARNING : MUTED);
     }
 
-    private View pairingPage() {
-        LinearLayout root = pageRoot();
-        TextView title = label(AppLocalization.t("Connect To iPhone"), 30, TEXT, Gravity.START);
-        title.setTag("airsim-page-header");
-        title.setTypeface(headerTypeface());
-        root.addView(title, matchWithTop(8));
-        root.addView(description(AppLocalization.t("Connect your iPhone to the same Wi-Fi network or hotspot.")), matchWithTop(10));
-        addPairingAnimation(root);
-
-        LinearLayout pairingCard = card(SURFACE, 28);
-        pairingCard.setOrientation(LinearLayout.VERTICAL);
-        pairingCard.setGravity(Gravity.CENTER_HORIZONTAL);
-        pairingCard.setPadding(dp(20), dp(24), dp(20), dp(24));
-        pairingCard.addView(label(AppLocalization.t("Pair code (one-time)"), 14, MUTED, Gravity.CENTER));
-        pairingCodeView = label(
-                MainScreenPresentation.formatPairingCode(pairingCode), 42, TEXT, Gravity.CENTER);
-        // Keep the two numeric groups in protocol order in the Persian UI.
-        // label() otherwise forces RTL and can display 123 456 as 456 123.
-        pairingCodeView.setTextDirection(View.TEXT_DIRECTION_LTR);
-        pairingCodeView.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        pairingCodeView.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-        pairingCodeView.setLetterSpacing(0.05f);
-        pairingCodeView.setBackground(rounded(SURFACE_HIGH, 18, BORDER, 1));
-        pairingCodeView.setPadding(dp(18), dp(18), dp(18), dp(18));
-        pairingCard.addView(pairingCodeView, matchWithTop(18));
-
-        pairingCountdownView = label(AppLocalization.t("Is generating a security key..."), 14, Color.rgb(135, 183, 238), Gravity.CENTER);
-        pairingCard.addView(pairingCountdownView, matchWithTop(16));
-
-        pairingCard.addView(label(AppLocalization.t("Scan with iTamas on iPhone"), 13, MUTED, Gravity.CENTER));
-
-        pairingStatus = label(AppLocalization.t("Is checking the LAN and generating a temporary key..."), 15, TEXT, Gravity.CENTER);
-        
-        pairingCard.addView(pairingStatus, matchWithTop(10));
-        root.addView(pairingCard, matchWithTop(20));
-        LinearLayout steps = card(SURFACE, 20);
-        steps.setOrientation(LinearLayout.VERTICAL);
-        steps.setPadding(dp(16), dp(14), dp(16), dp(14));
-        steps.addView(sectionTitle(AppLocalization.t("How to connect")));
-        steps.addView(description(AppLocalization.t("1. Open iTamas on iPhone.")), matchWithTop(12));
-        steps.addView(description(AppLocalization.t("3. Confirm the connection on both phones.")), matchWithTop(8));
-        root.addView(steps, matchWithTop(12));
-
-        TextView cancel = secondaryButton(AppLocalization.t("Unpairing"));
-        cancel.setTextColor(DANGER);
-        cancel.setOnClickListener(ignored -> {
-            stopPairingServer();
-            showPage(Page.STATUS);
-        });
-        root.addView(cancel, matchWithTop(18));
-
-        TextView note = label(AppLocalization.t("Temporary key · Can be used only once"), 13, MUTED, Gravity.CENTER);
-        note.setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_lock_idle_lock, 0, 0, 0);
-        note.setCompoundDrawableTintList(ColorStateList.valueOf(MUTED));
-        note.setCompoundDrawablePadding(dp(8));
-        root.addView(note, matchWithTop(20));
-        return scroll(root);
-    }
-
     private View smsAssistCard() {
         LinearLayout card = card(SURFACE, 20);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -3511,81 +3259,6 @@ public final class MainActivity extends Activity {
         handler.postDelayed(startupSetup, 500);
     }
 
-    private void showItamasStartupPrompt(ItamasStartupPolicy.Prompt prompt) {
-        String title;
-        String message;
-        String action;
-        switch (prompt) {
-            case INSTALL -> {
-                title = AppLocalization.t("Need to install iTamas");
-                message = AppLocalization.t("iTamas is required for iTamas’s call audio bridge. Installation is not currently detected; after installation, launch service and authorize iTamas.")
-                        + AppLocalization.t("\n\nOfficial download:\n") + ItamasBridgeManager.DOWNLOAD_URL;
-                action = AppLocalization.t("Download iTamas");
-            }
-            case START -> {
-                title = AppLocalization.t("iTamas is not running yet");
-                message = AppLocalization.t("iTamas is installed, but the service has not started. Open iTamas, start the service using Wireless Debug or Root, and return to iTamas.")
-                        + AppLocalization.t("\n\nWhen not ready, call audio cannot be forwarded to  iPhone. ");
-                action = AppLocalization.t("Open iTamas");
-            }
-            case AUTHORIZE -> {
-                title = AppLocalization.t("iTamas Authorization Required");
-                message = AppLocalization.t("iTamas is running, but iTamas has not been authorized. Please allow iTamas to use iTamas in order to initiate the call audio bridge.")
-                        + AppLocalization.t("\n\nIf you have refused, please  iTamas Allowed in Authorized Apps  iTamas. ");
-                action = AppLocalization.t("Authorization");
-            }
-            default -> throw new IllegalArgumentException(AppLocalization.t("No iTamas prompt to present"));
-        }
-        boolean[] awaitingAction = {false};
-        itamasStartupDialog = new AlertDialog.Builder(this).setTitle(AppLocalization.t(title)).setMessage(AppLocalization.t(message))
-                .setPositiveButton(action, (dialog, which) -> {
-                    if (prompt == ItamasStartupPolicy.Prompt.AUTHORIZE) {
-                        awaitingAction[0] = true;
-                        attemptPrivilegedDialerRole(true);
-                    } else {
-                        awaitingAction[0] = openItamasStartupAction(prompt);
-                    }
-                })
-                .setNegativeButton(AppLocalization.t("Later"), null).create();
-        itamasStartupDialog.setOnDismissListener(dialog -> {
-            itamasStartupDialog = null;
-            if (!awaitingAction[0] && !isFinishing() && !isDestroyed()) {
-                startupSetupInFlight = false;
-                startupSetupPending = true;
-                scheduleStartupSetup();
-            }
-        });
-        showPersianDialog(itamasStartupDialog);
-        if (prompt == ItamasStartupPolicy.Prompt.INSTALL) {
-            TextView text = itamasStartupDialog.findViewById(android.R.id.message);
-            if (text != null) {
-                // Selectable URL remains usable even if no browser is installed.
-                text.setTextIsSelectable(true);
-            }
-        }
-    }
-
-    private boolean openItamasStartupAction(ItamasStartupPolicy.Prompt prompt) {
-        try {
-            Intent intent = prompt == ItamasStartupPolicy.Prompt.INSTALL
-                    ? new Intent(Intent.ACTION_VIEW, Uri.parse(ItamasBridgeManager.DOWNLOAD_URL))
-                    : getPackageManager().getLaunchIntentForPackage(ItamasBridgeManager.MANAGER_PACKAGE);
-            if (intent == null) {
-                toast(AppLocalization.t("Unable to open iTamas, please install from official download page"));
-                return false;
-            }
-            // Keep the return callback in this Activity's task, even if the
-            // package manager's launch intent originally had NEW_TASK set.
-            intent.setFlags(intent.getFlags() & ~Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivityForResult(intent, ITAMAS_SETUP_REQUEST);
-            return true;
-        } catch (RuntimeException error) {
-            BridgeLog.error("itamas_startup_action_failed", error);
-            toast(AppLocalization.t("Unable to open the page. Copy the official download URL from the dialog."));
-            return false;
-        }
-    }
-
     private void completeStartupSetup() {
         startupSetupInFlight = false;
         startupSetupPending = false;
@@ -3886,53 +3559,30 @@ public final class MainActivity extends Activity {
 
     private String featureDetails(Feature feature, String live) {
         String log = BridgeLog.read();
-        String latestVoWLAN = MainScreenPresentation.latestContaining(log, "vowlan_state");
-        String currentVoWLAN = VoWLANGatewayService.currentDiagnosticState();
         String details;
         String[] keywords;
         switch (feature) {
             case VOWLAN -> {
-                boolean paired = VoWLANPairingStore.configured(this);
-                String address = localVoWLANAddress();
-                String pcmBackend = RuntimeMode.isStandalone(this) ? AppLocalization.t("Native Audio Bridge port 17580") : AppLocalization.t("AVF Audio Bridge port 17580");
-                String reason = !paired ? AppLocalization.t("Not paired with iPhone yet")
-                        : address.isEmpty() ? AppLocalization.t("No Wi-Fi or Samsung hotspot address available")
-                        : currentVoWLAN.contains("avf=missing") ? AppLocalization.t("AVF virtual network card does not appear")
-                        : currentVoWLAN.contains("agent_ready=false") ? AppLocalization.t("Agent did not pass VoWLAN readiness check")
-                        : currentVoWLAN.contains("pcm_ready=false") ? pcmBackend + AppLocalization.t("Unprepared")
-                        : !vowlanReady() ? AppLocalization.t("The VoWLAN service has not completed the current check:") + currentVoWLAN
-                        : AppLocalization.t("Current check item met; actual call verification is still required");
-                details = "Pairings:" + (paired ? AppLocalization.t("Saved key") : AppLocalization.t("Not paired"))
-                        + AppLocalization.t("\nLocal Area Network:") + (address.isEmpty() ? AppLocalization.t("Undiscovered") : address)
-                        + AppLocalization.t("\nReason for Status:") + reason
-                        + AppLocalization.t("\nCurrent check:") + currentVoWLAN
-                        + AppLocalization.t("\nRecently checked:") + (latestVoWLAN.isEmpty() ? AppLocalization.t("None") : latestVoWLAN);
-                keywords = new String[]{"vowlan", "pairing"};
+                boolean paired = com.itamas.voble.VoBLEGatewayService.hasStoredCredential(this);
+                boolean connected = com.itamas.voble.VoBLEGatewayService.isAuthenticated();
+                details = "Bluetooth:" + (connected ? AppLocalization.t("Connected") : (paired ? AppLocalization.t("Waiting for iPhone") : AppLocalization.t("Not paired")));
+                keywords = new String[]{"voble", "pairing"};
             }
             case AGENT -> {
-                boolean standalone = RuntimeMode.isStandalone(this);
                 details = "Status:" + agentDetail
-                        + (standalone ? AppLocalization.t("\nRunning position: Ben  APK Front Desk")
-                                : "\nAddress:" + AppConfig.endpoint(this)
-                                + AppLocalization.t("\nControl Token:") + (AppConfig.configured(this) ? AppLocalization.t("Configured") : AppLocalization.t("Not Configured")))
                         + AppLocalization.t("\nThe reason:") + (agentOnline ? AppLocalization.t("Last status check passed")
-                            : standalone ? AppLocalization.t("Check front desk service, notification permissions and system power saving restrictions")
-                            : AppLocalization.t("Check that AVF Linux is running, address:8575, and control token matches"))
+                            : AppLocalization.t("Check front desk service, notification permissions and system power saving restrictions"))
                         + "\n" + agentRefreshMessage;
-                keywords = new String[]{"agent", "watchdog", "http_request", "avf"};
+                keywords = new String[]{"agent", "standalone"};
             }
             case AUDIO_BRIDGE -> {
                 String itamas = ItamasBridgeManager.get(this).status();
-                String pcmBackend = RuntimeMode.isStandalone(this) ? AppLocalization.t("Native Audio Bridge port 17580") : AppLocalization.t("AVF Audio Bridge port 17580");
-                String reason = !privilegeReady() ? AppLocalization.t("The selected permission channel is disconnected. Audio Bridge service is unavailable.")
-                        : currentVoWLAN.contains("pcm_ready=false") ? pcmBackend + AppLocalization.t("Not responding")
+                String reason = !privilegeReady() ? AppLocalization.t("Direct ADB bridge is disconnected. Open Audio bridge setup to connect.")
                         : !pcmBridgeRunning() ? AppLocalization.t("Audio Bridge process not running yet")
                         : AppLocalization.t("Current check item satisfied; still need actual call verification bidirectional audio");
                 details = AppLocalization.t("Permission channel:") + itamas + AppLocalization.t("\nBridge Status:") + (pcmBridgeRunning() ? AppLocalization.t("Running") : AppLocalization.t("Not started"))
-                        + AppLocalization.t("\nReason for Status:") + reason
-                        + AppLocalization.t("\nCurrent  VoWLAN Check:") + currentVoWLAN
-                        + AppLocalization.t("\nRecents  VoWLAN Check:") + (latestVoWLAN.isEmpty() ? AppLocalization.t("None") : latestVoWLAN);
-                keywords = new String[]{"pcm", "itamas", "vowlan_state"};
+                        + AppLocalization.t("\nReason for Status:") + reason;
+                keywords = new String[]{"pcm", "direct_adb", "itamas"};
             }
             case PUSH -> {
                 details = "Status:" + pushDetail + "\n" + pushDiagnostic
@@ -3955,127 +3605,8 @@ public final class MainActivity extends Activity {
     }
 
 	private void checkAVFEnvironmentAtStartup() {
-		if (RuntimeMode.isStandalone(this)) {
-			StandaloneAgentService.start(this);
-			completeStartupSetup();
-			return;
-		}
-		if (avfStartupPromptShown) { completeStartupSetup(); return; }
-		AVFEnvironmentDetector.Snapshot snapshot = AVFEnvironmentDetector.inspect(this);
-		boolean agentConfigured = AppConfig.configured(this);
-		if (!AVFStartupPolicy.shouldPrompt(snapshot.state(), agentConfigured)) {
-            completeStartupSetup();
-            return;
-        }
-		avfStartupPromptShown = true;
-		boolean needsInstall = snapshot.state() == AVFStartupPolicy.State.RUNNING && !agentConfigured;
-		boolean canLaunch = snapshot.state() == AVFStartupPolicy.State.READY_TO_START;
-		AlertDialog dialog = new AlertDialog.Builder(this)
-				.setTitle(needsInstall ? AppLocalization.t("Configure the iTamas AVF Agent") : AppLocalization.t("Need to start the AVF Linux environment"))
-				.setMessage(avfEnvironmentSummary(snapshot)
-						+ (needsInstall
-						? AppLocalization.t("\n\nIf not installed, copy the first install command to  Linux Terminal; ") +
-								AppLocalization.t("If the agent is already running, execute sudo airsim-avf-pair pairing and check installerd.")
-						: AppLocalization.t("\n\nLaunch  Linux After the  Terminal Medium Paste  iTamas One click install command.")))
-				.setPositiveButton(needsInstall ? AppLocalization.t("Copy First Install Command")
-						: canLaunch ? AppLocalization.t("Launch the Linux Terminal") : AppLocalization.t("Open Developer Options"),
-						(ignored, which) -> {
-							if (needsInstall) copyAVFInstallCommand();
-							else if (canLaunch) openAVFTerminalOrSettings();
-							else AVFEnvironmentActions.openDeveloperOptions(this);
-						})
-				.setNeutralButton(needsInstall ? AppLocalization.t("Open the Linux Terminal") : AppLocalization.t("Copy the installation command"),
-						(ignored, which) -> {
-							if (needsInstall) openAVFTerminalOrSettings();
-							else copyAVFInstallCommand();
-						})
-				.setNegativeButton(AppLocalization.t("Later"), null)
-				.create();
-		dialog.setOnDismissListener(ignored -> completeStartupSetup());
-		showPersianDialog(dialog);
-	}
-
-	private String avfEnvironmentSummary(AVFEnvironmentDetector.Snapshot snapshot) {
-		return switch (snapshot.state()) {
-			case RUNNING -> AppLocalization.t("AVF Linux is started and Agent can be connected.");
-			case READY_TO_START -> AppLocalization.t("AVF and Linux Terminal are available, but virtual Linux has not started.");
-			case TERMINAL_DISABLED -> AppLocalization.t("The system contains Linux Terminal, but is currently disabled by the Developer Options.");
-			case TERMINAL_MISSING -> snapshot.restrictedChinaOEM()
-					? AppLocalization.t("The current domestic ROM does not provide the AOSP Linux Terminal component; iTamas cannot be forced to fill or open with normal application permissions.")
-					: AppLocalization.t("AVF is declared to be supported, but the AOSP Linux Terminal component is not installed.");
-			case AVF_UNSUPPORTED -> snapshot.restrictedChinaOEM()
-					? AppLocalization.t("Current domestic ROMs do not disclose AVF Linux capabilities to third-party applications and cannot be forced on by iTamas.")
-					: AppLocalization.t("AVF capability is not disclosed on the current system, please check system version and vendor support.");
-		};
-	}
-
-	private void openAVFTerminalOrSettings() {
-		if (!AVFEnvironmentActions.openTerminal(this)) {
-			AVFEnvironmentActions.openDeveloperOptions(this);
-			toast(AppLocalization.t("Linux Terminal not found, please enable it in Developer Options"));
-		}
-	}
-
-	private void copyAVFInstallCommand() {
-		getSystemService(ClipboardManager.class).setPrimaryClip(
-				ClipData.newPlainText(AppLocalization.t("iTamas AVF One Click Installation"), AVFStartupPolicy.installCommand()));
-		toast(AppLocalization.t("AVF One-Click Installation Command Copied"));
-	}
-
-	private void refreshInstallerStatus() {
-		if (installerStatus == null) return;
-		if (!AppConfig.configured(this)) {
-			installerStatus.setText(AppLocalization.t("No pairing control tokens yet. First signing installation in AVF Linux Terminal,") +
-					AppLocalization.t("Run sudo airsim-avf-pair and save the token to the above configuration.") +
-					AppLocalization.t("If you already have an Agent but the installation service is not available, check the airsim-installerd service in Terminal first and do not clear Linux data."));
-			return;
-		}
-		Executors.newSingleThreadExecutor().execute(() -> {
-			try {
-				String value = new AgentReleaseManager(this).status();
-				runOnUiThread(() -> {
-					if (installerStatus != null) installerStatus.setText(AppLocalization.t("installerd Online\n") + value);
-				});
-			} catch (Exception error) {
-				runOnUiThread(() -> {
-					if (installerStatus != null) installerStatus.setText(AppLocalization.t("installerd is not available · ") +
-							error.getClass().getSimpleName() +
-							AppLocalization.t(". Please check sudo systemctl status airsim-installerd in Linux Terminal;") +
-							AppLocalization.t("Do not clear Linux data."));
-				});
-			}
-		});
-	}
-
-	private void runAgentMaintenance(String action) {
-		if (!AppConfig.configured(this)) {
-			if (installerStatus != null) installerStatus.setText(
-					AppLocalization.t("Not paired yet. Finish AVF Linux first install and run sudo airsim-avf-pair,") +
-					AppLocalization.t("Save the control token before updating, repairing or rolling back."));
-			return;
-		}
-		if (installerStatus != null) installerStatus.setText(AppLocalization.t("Agent operation is underway. ") + action);
-		Executors.newSingleThreadExecutor().execute(() -> {
-			try {
-				AgentReleaseManager manager = new AgentReleaseManager(this);
-				String result = switch (action) {
-					case "repair" -> manager.repairLatest();
-					case "rollback" -> manager.rollback();
-					default -> manager.installLatest();
-				};
-				runOnUiThread(() -> {
-					if (installerStatus != null) installerStatus.setText(AppLocalization.t("Agent Operation done\n") + result);
-					toast(AppLocalization.t("AVF Agent operation completed"));
-					refreshAgent();
-				});
-			} catch (Exception error) {
-				BridgeLog.error(AppLocalization.t("avf_agent_maintenance_failed action=") + action, error);
-				runOnUiThread(() -> {
-					if (installerStatus != null) installerStatus.setText(AppLocalization.t("Agent operation failed · ") + error.getMessage());
-					toast(AppLocalization.t("AVF Agent Operation Failed"));
-				});
-			}
-		});
+		StandaloneAgentService.start(this);
+		completeStartupSetup();
 	}
 
     private void updateVisibleStatus() {
@@ -4084,115 +3615,8 @@ public final class MainActivity extends Activity {
                 && bottomBar.getVisibility() == View.VISIBLE) showPage(Page.SETTINGS);
     }
 
-    private void startPairing() {
-        stopPairingServer();
-        if (pairingStatus != null) pairingStatus.setText(AppLocalization.t("Is checking the LAN and generating a temporary key..."));
-        pairingServer = new PairingServer(this, new PairingServer.Listener() {
-            @Override public void onStarted(String code, String address, long expiresAtMillis) {
-                BridgeLog.info(AppLocalization.t("pairing_started address=") + address + AppLocalization.t(" expires_at=") + expiresAtMillis);
-                pairingCode = code;
-                pairingExpiresAt = expiresAtMillis;
-                runOnUiThread(() -> {
-                    if (pairingCodeView != null) pairingCodeView.setText(
-                            AppLocalization.t(MainScreenPresentation.formatPairingCode(code)));
-                    if (pairingStatus != null) {
-                        pairingStatus.setText(AppLocalization.t("Waiting  iPhone Automatic discovery or manual address pairing...\n") + address);
-                        pairingStatus.setTextIsSelectable(true);
-                    }
-                    startPairingCountdown();
-                });
-            }
-
-            @Override public void onSucceeded(String agentResponse) {
-                BridgeLog.info("pairing_completed");
-                boolean localMode = false;
-                try {
-                    localMode = new JSONObject(agentResponse).optBoolean("local_mode", false);
-                } catch (Exception ignored) {
-                    // Older Agent responses do not carry a mode marker.
-                }
-                boolean pairedLocally = localMode;
-                runOnUiThread(() -> {
-                    cancelPairingCountdown();
-                    if (pairingQR != null) pairingQR.setVisibility(View.GONE);
-                    if (pairingCodeView != null) {
-                        pairingCodeView.setText(AppLocalization.t("Matchmaking success"));
-                        pairingCodeView.setTextSize(28);
-                    }
-                    if (pairingCountdownView != null) pairingCountdownView.setText(AppLocalization.t("VoWLAN keys are securely saved"));
-                    if (pairingStatus != null) pairingStatus.setText(pairedLocally
-                            ? AppLocalization.t("Local mode is enabled, no Relay or Push is used")
-                            : AppLocalization.t("iOS Push identity is written to Android Agent"));
-                    refreshAgent();
-                });
-            }
-
-            @Override public void onFailed(String message) {
-                BridgeLog.error("pairing_failed", new IllegalStateException(message));
-                runOnUiThread(() -> {
-                    cancelPairingCountdown();
-                    if (pairingQR != null) pairingQR.setVisibility(View.GONE);
-                    if (pairingCountdownView != null) pairingCountdownView.setText(AppLocalization.t("Pairing window is closed"));
-                    if (pairingStatus != null) pairingStatus.setText(AppLocalization.t("Matchmaking fails:") + message);
-                });
-            }
-        });
-        pairingServer.start();
-    }
-
-    private void startPairingCountdown() {
-        cancelPairingCountdown();
-        long remaining = Math.max(0, pairingExpiresAt - System.currentTimeMillis());
-        pairingCountdown = new CountDownTimer(remaining, 1_000) {
-            @Override public void onTick(long millisUntilFinished) {
-                long seconds = millisUntilFinished / 1_000;
-                if (pairingCountdownView != null) pairingCountdownView.setText(
-                        String.format(java.util.Locale.US, AppLocalization.t("Expires in %02d:%02d"), seconds / 60, seconds % 60));
-            }
-
-            @Override public void onFinish() {
-                if (pairingQR != null) pairingQR.setVisibility(View.GONE);
-                if (pairingCountdownView != null) pairingCountdownView.setText(AppLocalization.t("Pairing window expired"));
-            }
-        }.start();
-    }
-
-    private void cancelPairingCountdown() {
-        if (pairingCountdown != null) pairingCountdown.cancel();
-        pairingCountdown = null;
-    }
-
-    private void stopPairingServer() {
-        cancelPairingCountdown();
-        PairingServer active = pairingServer;
-        pairingServer = null;
-        if (active != null) {
-            try { active.close(); }
-            catch (Exception error) { BridgeLog.error("pairing_close", error); }
-        }
-    }
-
     private void refreshStatus() {
         refreshItamasStatus();
-    }
-
-    private EditText portField(String hint, int value) {
-        EditText input = new EditText(this);
-        input.setText(value <= 0 && hint.contains("0 = Automatic") ? "0" : Integer.toString(value));
-        input.setHint(hint);
-        input.setTextColor(TEXT);
-        input.setHintTextColor(MUTED);
-        input.setInputType(InputType.TYPE_CLASS_NUMBER);
-        return input;
-    }
-
-    /** Returns the port, or -1 when the text is not a usable port. */
-    private static int parsePort(EditText input, int fallback) {
-        String text = input.getText().toString().trim();
-        if (text.isEmpty()) return fallback;
-        if (text.length() > 5 || !text.chars().allMatch(Character::isDigit)) return -1;
-        int value = Integer.parseInt(text);
-        return NetworkSettings.isUsablePort(value) ? value : -1;
     }
 
     private String callAudioVolumeExplanation() {
@@ -4209,25 +3633,12 @@ public final class MainActivity extends Activity {
                     : "Android call volume is left untouched so you can adjust it manually during the call.";
         }
         return fa
-                ? "حجم صدای مکالمه اندروید روی کمترین مقدار غیرصفر (۱) تنظیم می‌شود تا هم صدای نشتی کم شود و هم روی دستگاه‌های حساس، صدای طرف مقابل قطع نشود."
-                : "Android call volume is lowered to the minimum nonzero level (1) to reduce local leakage while keeping capture active on coupled HALs.";
+                ? "هنگام مکالمه روی آیفون، اسپیکر اندروید خاموش شده و صدای مکالمه روی کمترین سطح غیرصفر (۱) قرار می‌گیرد تا هم صدای نشتی به حداقل برسد و هم صدای طرف مقابل در آیفون قطع نشود؛ پس از پایان تماس به حالت قبل برمی‌گردد."
+                : "During iPhone calls, Android's speakerphone is forced off and call volume is lowered to the minimum nonzero level (1) so remote audio is never silenced; volume is restored after hangup.";
     }
 
     private void refreshItamasStatus() {
         if (itamasStatus != null) itamasStatus.setText(AppLocalization.t(ItamasBridgeManager.get(this).status()));
-        if (privilegeChannelGroup == null) return;
-        PrivilegeChannelPreference.Channel selected = PrivilegeChannelPreference.get(this);
-        for (java.util.Map.Entry<Integer, PrivilegeChannelPreference.Channel> entry
-                : privilegeChannelIDs.entrySet()) {
-            if (entry.getValue() != selected) continue;
-            int id = entry.getKey();
-            if (privilegeChannelGroup.getCheckedRadioButtonId() != id) {
-                updatingPrivilegeChannel = true;
-                privilegeChannelGroup.check(id);
-                updatingPrivilegeChannel = false;
-            }
-            return;
-        }
     }
 
     private void refreshDebugLog() {
@@ -4340,7 +3751,7 @@ public final class MainActivity extends Activity {
             } else {
                 AppConfig.save(this, endpoint.getText().toString(), token.getText().toString(), selectedMode);
             }
-            AgentWatchdogService.start(this);
+            StandaloneAgentService.start(this);
             toast(RuntimeMode.isStandalone(this)
                     ? AppLocalization.t("Mode is saved, built-in Agent is starting") : AppLocalization.t("Configuration saved, daemon service is starting"));
             refreshAgent();
@@ -4357,38 +3768,6 @@ public final class MainActivity extends Activity {
         RoleManager manager = getSystemService(RoleManager.class);
         return manager != null && manager.isRoleAvailable(RoleManager.ROLE_DIALER)
                 && manager.isRoleHeld(RoleManager.ROLE_DIALER);
-    }
-
-    private String vowlanNetworkLine() {
-        String host = localVoWLANAddress();
-        return host.isEmpty() ? AppLocalization.t("Same Wi-Fi / Samsung Hotspot") : AppLocalization.t("the same Wi‐Fi ") + host;
-    }
-
-    private boolean vowlanReady() {
-        String state = VoWLANGatewayService.currentDiagnosticState();
-        return VoWLANPairingStore.configured(this) && !localVoWLANAddress().isEmpty()
-                && state.contains("paired=true") && state.contains("agent_ready=true")
-                && state.contains("pcm_ready=true")
-                && !state.contains("avf=missing");
-    }
-
-    private String localVoWLANAddress() {
-        try {
-            Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
-            while (interfaces.hasMoreElements()) {
-                NetworkInterface item = interfaces.nextElement();
-                if (!item.isUp() || item.isLoopback()) continue;
-                Enumeration<InetAddress> addresses = item.getInetAddresses();
-                while (addresses.hasMoreElements()) {
-                    InetAddress address = addresses.nextElement();
-                    if (address instanceof Inet4Address
-                            && VoWLANNetworkPolicy.isVoWLANInterface(item.getName(), address.getHostAddress())) {
-                        return address.getHostAddress();
-                    }
-                }
-            }
-        } catch (Exception ignored) {}
-        return "";
     }
 
     private void refreshPrivilegeTile() {
@@ -4792,10 +4171,6 @@ public final class MainActivity extends Activity {
                 startupSetupPending = true;
                 scheduleStartupSetup();
             } else showRequiredDialerRoleDialog();
-        } else if (request == ITAMAS_SETUP_REQUEST) {
-            startupSetupInFlight = false;
-            startupSetupPending = true;
-            scheduleStartupSetup();
         }
     }
 
@@ -4835,7 +4210,6 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (bottomBar != null && bottomBar.getVisibility() == View.GONE) {
-            stopPairingServer();
             showPage(detailReturnPage);
             return;
         }
@@ -4858,20 +4232,10 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         if (appUpdates != null) appUpdates.destroy();
         handler.removeCallbacks(startupSetup);
-        if (itamasStartupDialog != null) {
-            itamasStartupDialog.setOnDismissListener(null);
-            itamasStartupDialog.dismiss();
-        }
         if (pcmStatusPoller != null) pcmStatusPoller.stop();
         handler.removeCallbacks(debugRefresh);
         handler.removeCallbacks(voBLEAuthenticationRefresh);
-        stopPairingServer();
         super.onDestroy();
-    }
-
-    @Override protected void onSaveInstanceState(Bundle outState) {
-        outState.putBoolean(ITAMAS_STARTUP_CHECKED, itamasStartupPolicy.checked());
-        super.onSaveInstanceState(outState);
     }
 
     private static final class GuideCheckBadgeView extends View {

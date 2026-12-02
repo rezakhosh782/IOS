@@ -23,9 +23,9 @@ final class LocalOutputMuteController {
         throw new IOException("unsupported audio volume policy");
     }
     static Strategy strategyForManufacturer(String manufacturer) {
-        // Silence Android's local speaker & earpiece when the call is handled on iPhone.
-        // Users on capture-coupled HALs can switch to minimum nonzero or preserve in Settings.
-        return Strategy.MUTE;
+        // Keep Android's speakerphone off and lower STREAM_VOICE_CALL to its minimum nonzero
+        // level so VOICE_DOWNLINK capture is never zeroed on coupled audio HALs.
+        return Strategy.MINIMUM_NONZERO_VOLUME;
     }
 
     /** Legacy reduction policy. User/device capture preference is resolved separately. */
@@ -43,6 +43,7 @@ final class LocalOutputMuteController {
         void setVolume(int volume) throws Exception;
         default int minimumVolume() throws Exception { throw new IOException("minimum volume unsupported"); }
         default void setSpeakerphoneOff() throws Exception {}
+        default void restoreSpeakerphone() throws Exception {}
         default void prepareOutputMute(boolean originalMuted) throws Exception {}
         default void applyOutputMute() throws Exception {}
         default void restoreOutputMute() throws Exception {}
@@ -165,6 +166,7 @@ final class LocalOutputMuteController {
         verifiedMuted = false;
         verifiedMinimum = false;
         Exception policyFailure = null;
+        try { backend.restoreSpeakerphone(); } catch (Exception ignored) { }
         try { if (!usesMinimumVolume()) backend.restoreOutputMute(); }
         catch (Exception error) { policyFailure = error; }
         // Keep the snapshot until EVERY restoration check succeeds so disconnect/destroy can retry.

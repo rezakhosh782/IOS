@@ -3,11 +3,8 @@ package com.itamas;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 
-/** Installed package metadata, shared by About and private crash diagnostics. */
+/** Installed package metadata shared by settings and local diagnostics. */
 public final class AppInformation {
-    public static final String REPOSITORY_URL = "https://github.com/kai-wu-cortex/iTamas";
-    public static final String RELEASES_URL = REPOSITORY_URL + "/releases";
-
     private AppInformation() {}
 
     static int privilegedServiceVersion(Context context) {

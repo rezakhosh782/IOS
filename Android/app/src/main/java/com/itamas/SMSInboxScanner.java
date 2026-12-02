@@ -23,8 +23,6 @@ final class SMSInboxScanner {
     private static final int CURRENT_SCANNER_VERSION = 3;
     private static final long INTERVAL_MS = 30_000;
     private static final int BATCH_SIZE = 100;
-    private static final String ITAMAS_CAUGHT_UP = "itamas_caught_up_v1";
-    private static final String ITAMAS_CUTOFF = "itamas_catch_up_cutoff_v1";
     private static long lastScanTime;
 
     private SMSInboxScanner() {}
@@ -60,53 +58,6 @@ final class SMSInboxScanner {
         }
         SMSInboxCursor progress = new SMSInboxCursor(preferences.getLong(LAST_ID, -1));
         long cutoff = System.currentTimeMillis() - 15L * 60L * 1_000L;
-        boolean firstScan = !progress.initialized();
-        SMSInboxCatchUp catchUp = new SMSInboxCatchUp(
-                preferences.getBoolean(ITAMAS_CAUGHT_UP, false),
-                preferences.getLong(ITAMAS_CUTOFF, 0), System.currentTimeMillis());
-        // MIUI filters content://sms for non-default SMS apps, so the local
-        // provider may only expose an old cursor. Prefer the authenticated
-        // iTamas shell view, which has READ_SMS and sees the real inbox.
-        String privileged = ItamasBridgeManager.get(context).recentSms(
-                firstScan ? -1 : progress.value(), catchUp.completed() ? cutoff : catchUp.cutoff(), BATCH_SIZE);
-        if (privileged != null && privileged.startsWith("[")) {
-            try {
-                JSONArray rows = new JSONArray(privileged);
-                // Freeze the cutoff across batches/restarts, including a failed delivery.
-                if (!catchUp.completed() && !preferences.edit()
-                        .putLong(ITAMAS_CUTOFF, catchUp.cutoff()).commit()) {
-                    throw new IllegalStateException("SMS catch-up cutoff could not be saved");
-                }
-                int recent = 0;
-                for (int index = 0; index < rows.length(); index++) {
-                    JSONObject row = rows.getJSONObject(index);
-                    long rowID = row.optLong("id", -1);
-                    if (rowID < 0) continue;
-                    String sender = row.optString("address", "");
-                    String content = row.optString("body", "");
-                    long receivedAt = row.optLong("date", 0);
-                    long sentAt = row.optLong("date_sent", 0);
-                    long timestamp = SMSDeliveryIdentity.providerTimestamp(sentAt, receivedAt);
-                    if (timestamp <= 0) timestamp = System.currentTimeMillis();
-                    if (!content.isEmpty() && catchUp.shouldForward(receivedAt, sentAt)) {
-                        queueIncoming(context, sender, content, timestamp, receivedAt, row.optInt("sub_id", -1));
-                        recent++;
-                    }
-                    progress.processed(rowID);
-                }
-                persist(preferences, progress);
-                boolean finished = !catchUp.completed() && catchUp.drained(rows.length(), BATCH_SIZE);
-                if (finished && !preferences.edit().putBoolean(ITAMAS_CAUGHT_UP, true).commit()) {
-                    throw new IllegalStateException("SMS catch-up completion could not be saved");
-                }
-                if (recent > 0 || finished) BridgeLog.info("sms_inbox_scan"
-                        + " source=itamas recent=" + recent + " latest=" + progress.value()
-                        + " catch_up_complete=" + (catchUp.completed() || finished));
-                return;
-            } catch (Exception error) {
-                BridgeLog.error("sms_inbox_privileged_parse_failed", error);
-            }
-        }
         if (!progress.initialized()) {
             // First authorized scan: import a short recent window instead of
             // treating every existing row as history. MIUI does not reliably

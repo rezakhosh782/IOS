@@ -123,9 +123,6 @@ final class DirectAdbConnection extends AbsAdbConnectionManager {
             if (!safePkg.isEmpty()) {
                 cmd.append("dumpsys deviceidle whitelist +").append(safePkg).append(" 2>/dev/null; ");
                 cmd.append("cmd appops set ").append(safePkg).append(" ACCESS_RESTRICTED_SETTINGS allow 2>/dev/null; ");
-                cmd.append("pm grant ").append(safePkg).append(" android.permission.READ_CALL_LOG 2>/dev/null; ");
-                cmd.append("pm grant ").append(safePkg).append(" android.permission.WRITE_CALL_LOG 2>/dev/null; ");
-                cmd.append("pm grant ").append(safePkg).append(" android.permission.READ_SMS 2>/dev/null; ");
             }
             cmd.append("echo ok");
             try (io.github.muntashirakon.adb.AdbStream stream = openStream(cmd.toString());

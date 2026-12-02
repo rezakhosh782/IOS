@@ -40,8 +40,7 @@ final class StandaloneAgentStore {
         }
     }
 
-    /** Older/direct pairing records omitted the local identity; never let that
-     * make every cloud cycle fail in StandaloneCloudMediaManager.identity(). */
+    /** Ensure local identity fields are always populated in stored pairing records. */
     private boolean normalizeIdentity(JSONObject value) throws Exception {
         boolean changed = false;
         if (value.optString("android_agent_id", "").isBlank()) {
