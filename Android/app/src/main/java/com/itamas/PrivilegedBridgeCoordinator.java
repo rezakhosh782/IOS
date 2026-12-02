@@ -21,7 +21,7 @@ final class PrivilegedBridgeCoordinator {
     private volatile long connectionGeneration;
 
     long connectionGeneration() { return connectionGeneration; }
-    private String outputPolicy = "minimum_nonzero_volume";
+    private String outputPolicy = "mute";
     private boolean desiredMuted;
     private boolean hasMuteIntent;
     private String desiredTransport = PrivilegedBridgeProtocol.TRANSPORT_VOWLAN;

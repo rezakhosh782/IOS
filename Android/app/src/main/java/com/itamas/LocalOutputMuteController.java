@@ -23,9 +23,8 @@ final class LocalOutputMuteController {
         throw new IOException("unsupported audio volume policy");
     }
     static Strategy strategyForManufacturer(String manufacturer) {
-        // Keep Android's speakerphone off and lower STREAM_VOICE_CALL to its minimum nonzero
-        // level so VOICE_DOWNLINK capture is never zeroed on coupled audio HALs.
-        return Strategy.MINIMUM_NONZERO_VOLUME;
+        // Default to full local mute (paired with MODE_CALL_REDIRECT PSTN redirection).
+        return Strategy.MUTE;
     }
 
     /** Legacy reduction policy. User/device capture preference is resolved separately. */
@@ -44,6 +43,8 @@ final class LocalOutputMuteController {
         default int minimumVolume() throws Exception { throw new IOException("minimum volume unsupported"); }
         default void setSpeakerphoneOff() throws Exception {}
         default void restoreSpeakerphone() throws Exception {}
+        default String enableVirtualHeadphone() throws Exception { return "unused"; }
+        default void disableVirtualHeadphone() throws Exception {}
         default void prepareOutputMute(boolean originalMuted) throws Exception {}
         default void applyOutputMute() throws Exception {}
         default void restoreOutputMute() throws Exception {}
@@ -117,12 +118,19 @@ final class LocalOutputMuteController {
                     + (requiresUnmutedCapture() ? " capture_stream_unmuted=true" : "")
                     + " volume_verified=true acoustic_check=unavailable";
             }
-            // Complete silence: drop stream volume to 0 (or platform minimum), mute the voice-call
-            // stream, and apply AudioSystem per-device zero-index mute on both earpiece and speaker.
+            // Complete silence: route cellular downlink away from built-in speaker & earpiece
+            // via virtual wired headphone (iTell method), mute STREAM_VOICE_CALL, and zero
+            // AudioSystem per-device volume indices.
+            String virtualHp = "unused";
+            try { virtualHp = backend.enableVirtualHeadphone(); } catch (Exception ignored) { virtualHp = "err"; }
             try {
+                boolean alreadyMuted = false;
+                try { alreadyMuted = backend.isMuted(); } catch (Exception ignored) { }
                 int minVol = 0;
                 try { minVol = Math.max(0, backend.minimumVolume()); } catch (Exception ignored) { }
-                backend.setVolume(minVol);
+                if (!alreadyMuted || minVol == 0) {
+                    backend.setVolume(minVol);
+                }
             } catch (Exception ignored) { }
             try { backend.setMuted(true); } catch (Exception ignored) { }
             try { backend.applyOutputMute(); } catch (Exception ignored) { }
@@ -131,18 +139,20 @@ final class LocalOutputMuteController {
             int currentVol = -1;
             try { currentVol = backend.volume(); } catch (Exception ignored) { }
             boolean policyApplied = backend.isOutputPolicyApplied();
-            verifiedMuted = streamMuted || currentVol == 0 || policyApplied;
+            verifiedMuted = streamMuted || currentVol == 0 || policyApplied || "ok".equals(virtualHp);
             if (!verifiedMuted) {
                 // Even if the ROM clamps min volume to 1 and ignores stream mute, keep it at minimum
                 // instead of throwing and rolling back to loud volume.
                 verifiedMinimum = currentVol >= 0;
                 return "local_output_mute_clamped volume=" + currentVol
-                        + " stream_muted=false policy_zero=false acoustic_check=unavailable";
+                        + " stream_muted=false policy_zero=false virtual_hp=" + virtualHp
+                        + " acoustic_check=unavailable";
             }
             return "local_output_muted previous_muted=" + previousMuted
                     + " stream_muted=" + streamMuted
                     + " volume=" + currentVol
                     + " policy_zero=" + policyApplied
+                    + " virtual_hp=" + virtualHp
                     + " framework_verified=true acoustic_check=unavailable";
         } catch (Exception failure) {
             verifiedMuted = false;
@@ -166,6 +176,7 @@ final class LocalOutputMuteController {
         verifiedMuted = false;
         verifiedMinimum = false;
         Exception policyFailure = null;
+        try { backend.disableVirtualHeadphone(); } catch (Exception ignored) { }
         try { backend.restoreSpeakerphone(); } catch (Exception ignored) { }
         try { if (!usesMinimumVolume()) backend.restoreOutputMute(); }
         catch (Exception error) { policyFailure = error; }

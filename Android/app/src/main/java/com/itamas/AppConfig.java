@@ -19,12 +19,12 @@ public final class AppConfig {
     }
 
     public static String callAudioVolumeSelection(Context context) {
-        String value = preferences(context).getString("call_audio_volume", "auto");
-        return "mute".equals(value) || "minimum".equals(value) || "preserve".equals(value) ? value : "auto";
+        String value = preferences(context).getString("call_audio_volume", "mute");
+        return "minimum".equals(value) ? "minimum" : "mute";
     }
 
     public static void setCallAudioVolumeSelection(Context context, String value) {
-        String normalized = "mute".equals(value) || "minimum".equals(value) || "preserve".equals(value) ? value : "auto";
+        String normalized = "minimum".equals(value) ? "minimum" : "mute";
         preferences(context).edit().putString("call_audio_volume", normalized).apply();
     }
 

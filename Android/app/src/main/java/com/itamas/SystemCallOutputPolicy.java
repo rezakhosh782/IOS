@@ -33,6 +33,10 @@ final class SystemCallOutputPolicy implements CallOutputPolicyMute.Api {
         if (!(result instanceof Number status) || status.intValue() != 0)
             throw new IOException("call policy command rejected");
     }
+    public void setBestEffort(int device, int index, boolean muted) {
+        try { set(device, index, muted); }
+        catch (Throwable ignored) { }
+    }
     private static Object invoke(Method method, Object... args) throws Exception {
         try { return method.invoke(null, args); }
         catch (InvocationTargetException error) {

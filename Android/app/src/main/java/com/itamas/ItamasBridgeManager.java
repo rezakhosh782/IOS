@@ -630,8 +630,16 @@ public final class ItamasBridgeManager {
                 }
             } catch (Exception ignored) { }
             throw commandErr;
+        } catch (java.net.SocketTimeoutException timeoutErr) {
+            Thread.sleep(350);
+            try {
+                if (isHotspotEnabled(context, true) == enabled) {
+                    return new org.json.JSONObject().put("enabled", enabled).put("ssid", "").put("password", "").toString();
+                }
+            } catch (Exception ignored) { }
+            throw timeoutErr;
         } catch (java.io.IOException transportErr) {
-            Thread.sleep(800);
+            Thread.sleep(350);
             try {
                 if (isHotspotEnabled(context, true) == enabled) {
                     return new org.json.JSONObject().put("enabled", enabled).put("ssid", "").put("password", "").toString();
@@ -783,6 +791,11 @@ public final class ItamasBridgeManager {
                 invalidateStaleDirectTransport(ready);
             }
         }
+        RootBridgeTransport reattached = RootBridgeTransport.reconnectExisting(app);
+        if (reattached != null) {
+            connectRoot(reattached);
+            return reattached;
+        }
         android.content.SharedPreferences pairing = app.getSharedPreferences("direct_adb", 0);
         if (!pairing.getBoolean("paired", false) && pairing.getString("host", "").isEmpty()) {
             triggerDirectAdbPairingSetup();
@@ -790,7 +803,7 @@ public final class ItamasBridgeManager {
         }
         directSettingsSuspended = false;
         startDirectChannel();
-        long deadline = android.os.SystemClock.elapsedRealtime() + 15_000;
+        long deadline = android.os.SystemClock.elapsedRealtime() + 8_000;
         while (android.os.SystemClock.elapsedRealtime() < deadline) {
             ready = rootTransport;
             if (ready != null) return ready;

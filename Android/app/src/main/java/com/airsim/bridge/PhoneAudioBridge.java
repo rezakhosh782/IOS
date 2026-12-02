@@ -242,7 +242,7 @@ public final class PhoneAudioBridge {
                     emit(started, "audio_capabilities", AudioCapabilityProbe.inspect());
                     while (!server.isClosed()) {
                         Socket client = server.accept();
-                        if (!gate.tryAcquire(client)) {
+                        if (!gate.awaitAcquire(client, 1500L)) {
                             stats.recordRejectedClient();
                             emit(started, "client_rejected", statsFields(stats.snapshot()));
                             client.close();
@@ -315,7 +315,10 @@ public final class PhoneAudioBridge {
         // The shell may expose call redirection while legacy VOICE_DOWNLINK is
         // unable to enter RECORDSTATE_RECORDING. Use the same viable capture
         // endpoint for early audio and the answered call.
-        if (directAudioEnabled() && streamRedirectedAudio(client, started, stats)) return;
+        if (directAudioEnabled()) {
+            emit(started, "pstn_probe", PstnAudioEndpoints.probeFields());
+            if (streamRedirectedAudio(client, started, stats, true)) return;
+        }
         String phase="select_capture_route";
         try {
             AudioDeviceInfo rx=findTelephonyDevice(true);
@@ -376,7 +379,7 @@ public final class PhoneAudioBridge {
         if (directAudioEnabled()) {
             emit(started, "pstn_probe", PstnAudioEndpoints.probeFields());
             pstnAttempted = true;
-            if (streamRedirectedAudio(client, started, stats)) return;
+            if (streamRedirectedAudio(client, started, stats, false)) return;
         }
         // Only the synchronous handshake callback mutates this phase holder.
         String[] phase = {"buffer_sizes"};
@@ -526,7 +529,7 @@ public final class PhoneAudioBridge {
                 evidence.put("error_message", safeMessage(error));
                 emit(started, "direct_audio_fallback", evidence);
                 try {
-                    if (streamRedirectedAudio(client, started, stats)) return;
+                    if (streamRedirectedAudio(client, started, stats, false)) return;
                 } catch (Exception | LinkageError fallbackError) {
                     error.addSuppressed(fallbackError);
                 }
@@ -535,12 +538,12 @@ public final class PhoneAudioBridge {
         }
     }
 
-    private static boolean streamRedirectedAudio(Socket client, long started, BridgeStats stats)
+    private static boolean streamRedirectedAudio(Socket client, long started, BridgeStats stats, boolean receiveOnly)
             throws Exception {
         PstnAudioEndpoints opened = null;
         String phase = "open_pstn_endpoints";
         try {
-            opened = PstnAudioEndpoints.open();
+            opened = PstnAudioEndpoints.open(receiveOnly);
             phase = "start_capture";
             startRecordingCompat(opened.record, started);
             phase = "verify_capture";
@@ -585,6 +588,7 @@ public final class PhoneAudioBridge {
             profile.put("audio_mode_before", endpoints.initialMode);
             profile.put("mode_redirect", endpoints.modeRedirectApplied ? "yes" : "no");
             profile.put("mode_redirect_error", endpoints.modeRedirectError);
+            profile.put("pstn_api", endpoints.apiKind);
             emit(started, "audio_profile", profile);
             BridgeProtocol.writeReady(client.getOutputStream());
             emit(started, "client_ready", Map.of("result", "audio_initialized", "route_verified", false));

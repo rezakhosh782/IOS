@@ -28,6 +28,7 @@ public final class iTamasInCallService extends InCallService {
     private long scheduledTailDeadline;
     private boolean remoteMicMutedByService;
     private String lastSleptCallId = "";
+    private String lastActiveReassertCallId = "";
     private int lastAudioRoute = -1;
 
     @Override public void onCallAudioStateChanged(android.telecom.CallAudioState state) {
@@ -127,8 +128,7 @@ public final class iTamasInCallService extends InCallService {
             // treat STATE_DISCONNECTING (mapped to dialing by the legacy wire protocol)
             // as permission to re-mute while hangup/media cleanup is still asynchronous.
             if (item.getKey().getState() != Call.STATE_DISCONNECTING
-                    && ((!"samsung".equalsIgnoreCase(android.os.Build.MANUFACTURER)
-                        && "dialing".equals(item.getValue())) || "active".equals(item.getValue())
+                    && ("dialing".equals(item.getValue()) || "active".equals(item.getValue())
                     || "held".equals(item.getValue()))) relayingAudio = true;
         }
         java.util.Collections.sort(liveCalls);
@@ -161,13 +161,7 @@ public final class iTamasInCallService extends InCallService {
         BridgeLog.info("local_audio_policy mode=" + AppConfig.mode(this)
                 + " silence=" + shouldSilence);
         if (shouldSilence && !terminal) {
-            try {
-                android.telecom.CallAudioState audioState = getCallAudioState();
-                if (audioState != null && audioState.getRoute() == android.telecom.CallAudioState.ROUTE_SPEAKER) {
-                    setAudioRoute(android.telecom.CallAudioState.ROUTE_EARPIECE);
-                    BridgeLog.info("local_speaker_forced_off_for_remote_call");
-                }
-            } catch (RuntimeException ignored) { }
+            enforceSilentCallAudioRoute();
         }
         localAudio.update(shouldSilence, policyTransport);
         boolean muteMicPref = getSharedPreferences("call_audio_prefs", MODE_PRIVATE)
@@ -193,12 +187,20 @@ public final class iTamasInCallService extends InCallService {
                 lastSleptCallId = activeCallId;
                 MAIN.postDelayed(() -> {
                     if (instance == this && localAudio != null && activeCallId.equals(lastSleptCallId)) {
+                        enforceSilentCallAudioRoute();
+                        localAudio.reassertIfSilencing();
                         localAudio.sleepScreen();
                     }
                 }, 350L);
             }
+            if (sole != null && sole.getState() == Call.STATE_ACTIVE
+                    && !activeCallId.isEmpty() && !activeCallId.equals(lastActiveReassertCallId)) {
+                lastActiveReassertCallId = activeCallId;
+                reassertAudioSilence();
+            }
         } else if (!shouldSilence || terminal) {
             lastSleptCallId = "";
+            lastActiveReassertCallId = "";
         }
         // Multiple native calls cannot safely share a global mute-repair decision.
         localAudio.updateWatchdog(shouldSilence,
@@ -222,6 +224,37 @@ public final class iTamasInCallService extends InCallService {
     public static void refreshAudioPolicy() {
         iTamasInCallService active = instance;
         if (active != null) MAIN.post(active::updateLocalAudioPolicy);
+    }
+
+    public static void reassertAudioSilence() {
+        iTamasInCallService active = instance;
+        if (active == null) return;
+        Runnable reapply = () -> {
+            if (instance != active || active.localAudio == null) return;
+            active.updateLocalAudioPolicy();
+            active.enforceSilentCallAudioRoute();
+            active.localAudio.reassertIfSilencing();
+        };
+        MAIN.post(reapply);
+        MAIN.postDelayed(reapply, 300L);
+    }
+
+    private void enforceSilentCallAudioRoute() {
+        try {
+            android.telecom.CallAudioState audioState = getCallAudioState();
+            if (audioState == null) return;
+            int supported = audioState.getSupportedRouteMask();
+            int route = audioState.getRoute();
+            if ((supported & android.telecom.CallAudioState.ROUTE_WIRED_HEADSET) != 0) {
+                if (route != android.telecom.CallAudioState.ROUTE_WIRED_HEADSET) {
+                    setAudioRoute(android.telecom.CallAudioState.ROUTE_WIRED_HEADSET);
+                    BridgeLog.info("local_route_switched_to_virtual_headphone");
+                }
+            } else if (route == android.telecom.CallAudioState.ROUTE_SPEAKER) {
+                setAudioRoute(android.telecom.CallAudioState.ROUTE_EARPIECE);
+                BridgeLog.info("local_speaker_forced_off_for_remote_call");
+            }
+        } catch (RuntimeException ignored) { }
     }
 
     private int slotIndex(Call call) {

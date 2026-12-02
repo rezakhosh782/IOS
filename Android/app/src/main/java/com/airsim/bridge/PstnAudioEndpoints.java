@@ -15,6 +15,10 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** System call-redirection endpoints, created with the shell attribution used by iTell. */
 final class PstnAudioEndpoints implements AutoCloseable {
@@ -22,6 +26,14 @@ final class PstnAudioEndpoints implements AutoCloseable {
     private static final int MODE_CALL_REDIRECT = 5;
     private static final int VOICE_DOWNLINK = 3;
     private static final int USAGE_CALL_ASSISTANT = 17;
+    private static final long EARLY_HANDOFF_GRACE_MS = 750L;
+    private static final AtomicLong MODE_GENERATION = new AtomicLong();
+    private static final ScheduledExecutorService MODE_RELEASER =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "itamas-pstn-mode-release");
+                t.setDaemon(true);
+                return t;
+            });
     private static volatile AudioManager shellManager;
     private static volatile Context shellContext;
     final AudioRecord record;
@@ -30,28 +42,37 @@ final class PstnAudioEndpoints implements AutoCloseable {
     final int effectiveMode;
     final boolean modeRedirectApplied;
     final String modeRedirectError;
+    final String apiKind;
     private final AudioManager modeManager;
+    private final long modeGeneration;
+    private final boolean deferModeRelease;
     private boolean closed;
 
     private PstnAudioEndpoints(AudioRecord record, AudioTrack track) {
-        this(record, track, null, -1, -1, false, "none");
+        this(record, track, null, 0L, false, -1, -1, false, "none", "helper");
     }
 
     private PstnAudioEndpoints(
             AudioRecord record,
             AudioTrack track,
             AudioManager modeManager,
+            long modeGeneration,
+            boolean deferModeRelease,
             int initialMode,
             int effectiveMode,
             boolean modeRedirectApplied,
-            String modeRedirectError) {
+            String modeRedirectError,
+            String apiKind) {
         this.record = record;
         this.track = track;
         this.modeManager = modeManager;
+        this.modeGeneration = modeGeneration;
+        this.deferModeRelease = deferModeRelease;
         this.initialMode = initialMode;
         this.effectiveMode = effectiveMode;
         this.modeRedirectApplied = modeRedirectApplied;
         this.modeRedirectError = modeRedirectError == null ? "none" : modeRedirectError;
+        this.apiKind = apiKind == null ? "builder" : apiKind;
     }
 
     static Map<String, Object> probeFields() {
@@ -77,13 +98,17 @@ final class PstnAudioEndpoints implements AutoCloseable {
     }
 
     static PstnAudioEndpoints open() throws Exception {
+        return open(false);
+    }
+
+    static PstnAudioEndpoints open(boolean receiveOnly) throws Exception {
         if (Build.VERSION.SDK_INT < 33 || Process.myUid() != 2000)
             throw new UnsupportedOperationException("PSTN redirection requires Android 13+ shell");
         AudioManager manager = shellManager;
         Context context = shellContext;
         if (manager == null || context == null)
             throw new IllegalStateException("Shell audio context unavailable");
-        return openWithShellAttribution(manager, context);
+        return openWithShellAttribution(manager, context, receiveOnly);
     }
 
     /** Prepare this before accepting PCM clients so the framework mode listener has a looper. */
@@ -106,24 +131,36 @@ final class PstnAudioEndpoints implements AutoCloseable {
      * methods create AudioRecord.Builder internally without this shell Context in app_process.
      */
     private static PstnAudioEndpoints openWithShellAttribution(
-            AudioManager manager, Context context) throws Exception {
+            AudioManager manager, Context context, boolean receiveOnly) throws Exception {
+        // Cancel any pending delayed MODE_NORMAL release from a just-ended early-media session.
+        long myGeneration = MODE_GENERATION.incrementAndGet();
         int initialMode = manager.getMode();
+        long modeWaitDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(600L);
+        while (initialMode != 2 && initialMode != 4 && initialMode != 5
+                && System.nanoTime() < modeWaitDeadline) {
+            try { Thread.sleep(50L); }
+            catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            initialMode = manager.getMode();
+        }
         if (initialMode != 2 && initialMode != 4 && initialMode != 5) // IN_CALL, CALL_SCREENING, CALL_REDIRECT
             throw new IllegalStateException("No active PSTN audio mode: " + initialMode);
         if (!Boolean.TRUE.equals(invoke(manager, "isPstnCallAudioInterceptable")))
             throw new UnsupportedOperationException("PSTN redirection not supported by device");
 
         boolean ownsModeLock = false;
-        boolean modeRedirectApplied = initialMode == MODE_CALL_REDIRECT;
+        boolean modeRedirectApplied = false;
         String modeRedirectError = "none";
-        if (initialMode != MODE_CALL_REDIRECT) {
-            try {
-                manager.setMode(MODE_CALL_REDIRECT);
-                ownsModeLock = true;
-                modeRedirectApplied = manager.getMode() == MODE_CALL_REDIRECT;
-            } catch (Exception | LinkageError modeErr) {
-                modeRedirectError = modeErr.getClass().getSimpleName();
-            }
+        try {
+            manager.setMode(MODE_CALL_REDIRECT);
+            ownsModeLock = true;
+            modeRedirectApplied = manager.getMode() == MODE_CALL_REDIRECT;
+        } catch (Exception | LinkageError modeErr) {
+            modeRedirectError = modeErr.getClass().getSimpleName();
+            modeRedirectApplied = manager.getMode() == MODE_CALL_REDIRECT;
+            if (modeRedirectApplied) ownsModeLock = true;
         }
         int effectiveMode = initialMode;
         try { effectiveMode = manager.getMode(); }
@@ -131,9 +168,14 @@ final class PstnAudioEndpoints implements AutoCloseable {
 
         AudioRecord record = null;
         AudioTrack track = null;
+        String apiKind = "builder";
         try {
             AudioFormat inputFormat = format(AudioFormat.CHANNEL_IN_MONO);
             AudioFormat outputFormat = format(AudioFormat.CHANNEL_OUT_MONO);
+
+            // Always use explicit Builders with ShellAudioContext + CALL_REDIRECT_PSTN (iTell openRedirection).
+            // AudioManager's convenience getCallDownlinkExtractionAudioRecord() lacks this shell Context in
+            // app_process and can return an initialized AudioRecord that fails at startRecording().
             int recordBuffer = recommendedBuffer(
                     AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
                             AudioFormat.ENCODING_PCM_16BIT), SAMPLE_RATE);
@@ -174,20 +216,26 @@ final class PstnAudioEndpoints implements AutoCloseable {
                     record,
                     track,
                     ownsModeLock ? manager : null,
+                    myGeneration,
+                    receiveOnly,
                     initialMode,
                     effectiveMode,
                     modeRedirectApplied,
-                    modeRedirectError);
+                    modeRedirectError,
+                    apiKind);
         } catch (Exception | LinkageError error) {
             try {
                 new PstnAudioEndpoints(
                         record,
                         track,
                         ownsModeLock ? manager : null,
+                        myGeneration,
+                        false,
                         initialMode,
                         effectiveMode,
                         modeRedirectApplied,
-                        modeRedirectError).close();
+                        modeRedirectError,
+                        apiKind).close();
             } catch (RuntimeException secondary) { error.addSuppressed(secondary); }
             throw error;
         }
@@ -287,11 +335,29 @@ final class PstnAudioEndpoints implements AutoCloseable {
                 }
             }
         } finally {
-            if (modeManager != null) {
-                // Releasing our process's MODE_CALL_REDIRECT lock via MODE_NORMAL lets
-                // AudioService immediately restore Telecom's own call mode or return to idle.
-                try { modeManager.setMode(AudioManager.MODE_NORMAL); }
-                catch (RuntimeException ignored) { }
+            if (modeManager != null && modeGeneration > 0L) {
+                if (deferModeRelease) {
+                    // Hold MODE_CALL_REDIRECT briefly across the outgoing dialing -> active
+                    // media handoff so Android's speaker never wakes up between sessions.
+                    final AudioManager targetManager = modeManager;
+                    final long expectedGeneration = modeGeneration;
+                    try {
+                        MODE_RELEASER.schedule(() -> {
+                            if (MODE_GENERATION.get() == expectedGeneration) {
+                                try { targetManager.setMode(AudioManager.MODE_NORMAL); }
+                                catch (RuntimeException ignored) { }
+                            }
+                        }, EARLY_HANDOFF_GRACE_MS, TimeUnit.MILLISECONDS);
+                    } catch (RuntimeException rejected) {
+                        if (MODE_GENERATION.get() == expectedGeneration) {
+                            try { targetManager.setMode(AudioManager.MODE_NORMAL); }
+                            catch (RuntimeException ignored) { }
+                        }
+                    }
+                } else if (MODE_GENERATION.get() == modeGeneration) {
+                    try { modeManager.setMode(AudioManager.MODE_NORMAL); }
+                    catch (RuntimeException ignored) { }
+                }
             }
         }
     }

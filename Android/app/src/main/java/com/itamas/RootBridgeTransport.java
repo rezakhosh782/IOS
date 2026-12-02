@@ -238,7 +238,11 @@ final class RootBridgeTransport implements PrivilegedBridgeCoordinator.Transport
         JSONObject request = new JSONObject(args.toString()).put("op", op).put("token", token);
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), port), 1_500);
-            socket.setSoTimeout(("hotspot_set".equals(op) || "apn".equals(op)) ? 25_000 : 12_000);
+            int soTimeout = "hotspot_set".equals(op) ? 22_000
+                    : "apn".equals(op) ? 15_000
+                    : "status".equals(op) ? 4_000
+                    : 10_000;
+            socket.setSoTimeout(soTimeout);
             BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(
                     socket.getOutputStream(), StandardCharsets.UTF_8));
             writer.write(request.toString());

@@ -2062,10 +2062,9 @@ public final class MainActivity extends Activity {
         if (settingsSection == 5) systemHealthSection(root);
         if (settingsSection == 7) setupGuide(root, standaloneRuntime);
         if (settingsSection == 1) {
-        root.addView(modeSelector(), matchWithTop(14));
         TextView systemPhone = secondaryButton(AppLocalization.t("Use system Phone as default"));
         systemPhone.setOnClickListener(ignored -> openDefaultAppsSettings());
-        root.addView(systemPhone, matchWithTop(10));
+        root.addView(systemPhone, matchWithTop(12));
         root.addView(sectionTitle(AppLocalization.t("Default Calling SIM")), matchWithTop(22));
         LinearLayout callAccountCard = card(SURFACE, 22);
         callAccountCard.setOrientation(LinearLayout.VERTICAL);
@@ -2094,26 +2093,67 @@ public final class MainActivity extends Activity {
         }
         root.addView(callAccountCard, matchWithTop(10));
 
+        root.addView(sectionTitle(AppLocalization.t("Call audio access")), matchWithTop(22));
+        LinearLayout itamasCard = card(SURFACE, 22);
+        itamasCard.setOrientation(LinearLayout.VERTICAL);
+        itamasCard.setPadding(dp(16), dp(16), dp(16), dp(16));
+        itamasStatus = label("", 13, MUTED, Gravity.START);
+        TextView directSetup = primaryButton(AppLocalization.t("Audio bridge setup"), BLUE);
+        directSetup.setOnClickListener(v -> DirectSetupDialog.show(this));
+        itamasCard.addView(directSetup, matchWithTop(4));
+
+        // Offline call audio without Wi-Fi (ADB TCP/IP port 5555)
+        LinearLayout offlineRow = row();
+        offlineRow.setGravity(Gravity.CENTER_VERTICAL);
+        offlineRow.setPadding(dp(4), dp(12), dp(4), dp(6));
+        LinearLayout offlineCopy = column(0);
+        TextView offlineTitle = label(fa ? "راه افتادن صدای تماس حتی بدون وای‌فای"
+                : "Start call audio even without Wi-Fi", 14, TEXT, Gravity.START);
+        offlineTitle.setTypeface(uiTypeface(true));
+        offlineCopy.addView(offlineTitle);
+        offlineCopy.addView(label(fa ? "باز کردن پورت ۵۵۵۵ برای adb تا روشن و خاموش شدن بعدی"
+                : "Open ADB port 5555 until the next reboot", 11, MUTED, Gravity.START), matchWithTop(2));
+        offlineRow.addView(offlineCopy, weighted());
+        Switch offlineSwitch = new Switch(this);
+        boolean offlineEnabled = getSharedPreferences("direct_adb", MODE_PRIVATE).getBoolean("offline_tcpip_5555", true);
+        offlineSwitch.setChecked(offlineEnabled);
+        offlineSwitch.setThumbTintList(ColorStateList.valueOf(PRIMARY));
+        offlineSwitch.setOnClickListener(v -> {
+            boolean wantOn = offlineSwitch.isChecked();
+            if (wantOn) {
+                offlineSwitch.setChecked(false);
+                showOfflineAudioPortDialog(offlineSwitch);
+            } else {
+                getSharedPreferences("direct_adb", MODE_PRIVATE).edit()
+                        .putBoolean("offline_tcpip_5555", false).apply();
+                toast(fa ? "پورت ۵۵۵۵ در روشن و خاموش شدن بعدی بسته می‌شود"
+                         : "Port 5555 will close on the next reboot");
+            }
+        });
+        offlineRow.addView(offlineSwitch);
+        itamasCard.addView(offlineRow, matchWithTop(8));
+        itamasCard.addView(itamasStatus, matchWithTop(6));
+        root.addView(itamasCard, matchWithTop(10));
+
         root.addView(sectionTitle(AppLocalization.t("Remote call volume and native sound")), matchWithTop(22));
         LinearLayout volumeCard = card(SURFACE, 22);
         volumeCard.setOrientation(LinearLayout.VERTICAL);
         volumeCard.setPadding(dp(16), dp(16), dp(16), dp(16));
         volumeCard.addView(description(AppLocalization.t("Controls call volume while sending audio to iPhone.")));
         RadioGroup volumeChoices = new RadioGroup(this);
-        String[] volumeKeys = {"auto", "minimum", "preserve", "mute"};
+        String[] volumeKeys = {"mute", "minimum"};
         String[] volumeLabels = {
-                fa ? "خودکار (حداقل صدای ممکن + خاموش بودن اسپیکر)" : "Automatic (Minimum volume + speaker off)",
-                fa ? "حداقل صدای ممکن (پیشنهادی برای صدای دوطرفه)" : "Minimum nonzero volume (recommended)",
-                fa ? "حفظ صدای فعلی گوشی اندروید" : "Keep Android call volume",
-                fa ? "قطع کامل صدای اندروید (ممکن است صدای طرف مقابل را قطع کند)" : "Mute completely (may silence remote audio)"
+                fa ? "قطع کامل صدای اندروید" : "Mute Android speaker completely",
+                fa ? "حداقل صدای ممکن (در صورت قطع صدای طرف مقابل)" : "Minimum nonzero volume (if remote audio cuts out)"
         };
         java.util.Map<Integer, String> volumeIDs = new java.util.HashMap<>();
+        String currentVolumeSelection = AppConfig.callAudioVolumeSelection(this);
         for (int index = 0; index < volumeKeys.length; index++) {
             RadioButton option = new RadioButton(this);
             option.setId(View.generateViewId()); option.setText(volumeLabels[index]);
             option.setTextColor(TEXT); option.setButtonTintList(ColorStateList.valueOf(PRIMARY));
             volumeIDs.put(option.getId(), volumeKeys[index]); volumeChoices.addView(option);
-            if (volumeKeys[index].equals(AppConfig.callAudioVolumeSelection(this))) option.setChecked(true);
+            if (volumeKeys[index].equals(currentVolumeSelection)) option.setChecked(true);
         }
         TextView volumeExplanation = description(callAudioVolumeExplanation());
         volumeChoices.setOnCheckedChangeListener((group, id) -> {
@@ -2124,35 +2164,8 @@ public final class MainActivity extends Activity {
             volumeExplanation.setText(callAudioVolumeExplanation());
             toast(AppLocalization.t("Volume preferences saved and are being applied"));
         });
-        Integer preserveVolumeId = volumeIDs.entrySet().stream()
-                .filter(entry -> "preserve".equals(entry.getValue()))
-                .map(java.util.Map.Entry::getKey).findFirst().orElse(null);
         volumeCard.addView(volumeChoices, matchWithTop(8));
         volumeCard.addView(volumeExplanation, matchWithTop(6));
-        android.media.AudioManager callAudio = getSystemService(android.media.AudioManager.class);
-        if (callAudio != null) {
-            android.widget.SeekBar callVolume = new android.widget.SeekBar(this);
-            callVolume.setMax(callAudio.getStreamMaxVolume(android.media.AudioManager.STREAM_VOICE_CALL));
-            callVolume.setProgress(callAudio.getStreamVolume(android.media.AudioManager.STREAM_VOICE_CALL));
-            callVolume.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
-                public void onStartTrackingTouch(android.widget.SeekBar bar) {
-                    // Manual slider owns only Android's call-stream output level.
-                    // Preserve this choice so the PCM output policy never resets it.
-                    AppConfig.setCallAudioVolumeSelection(MainActivity.this, "preserve");
-                    ItamasBridgeManager.get(MainActivity.this).refreshCallAudioVolumePolicy();
-                    if (preserveVolumeId != null) volumeChoices.check(preserveVolumeId);
-                    volumeExplanation.setText(callAudioVolumeExplanation());
-                }
-                public void onStopTrackingTouch(android.widget.SeekBar bar) { }
-                public void onProgressChanged(android.widget.SeekBar bar, int value, boolean user) {
-                    if (user) try { callAudio.setStreamVolume(android.media.AudioManager.STREAM_VOICE_CALL, value, 0); }
-                    catch (SecurityException ignored) { toast(AppLocalization.t("Call volume control unavailable")); }
-                }
-            });
-            volumeCard.addView(label(AppLocalization.t("Android call volume"), 14, TEXT, Gravity.START), matchWithTop(12));
-            volumeCard.addView(callVolume, matchWithTop(4));
-            volumeCard.addView(description(AppLocalization.t("Reduce sound leaking from the Android bridge phone.")), matchWithTop(3));
-        }
         root.addView(volumeCard, matchWithTop(10));
 
         // System call microphone mute during iPhone calls
@@ -2231,114 +2244,10 @@ public final class MainActivity extends Activity {
 
 
 
-        root.addView(sectionTitle(AppLocalization.t("Call audio access")), matchWithTop(22));
-        LinearLayout itamasCard = card(SURFACE, 22);
-        itamasCard.setOrientation(LinearLayout.VERTICAL);
-        itamasCard.setPadding(dp(16), dp(16), dp(16), dp(16));
-        itamasStatus = label("", 14, TEXT, Gravity.START);
-        TextView directSetup = primaryButton(AppLocalization.t("Audio bridge setup"), BLUE);
-        directSetup.setOnClickListener(v -> DirectSetupDialog.show(this));
-        itamasCard.addView(directSetup, matchWithTop(10));
-
-        // Offline call audio without Wi-Fi (ADB TCP/IP port 5555)
-        LinearLayout offlineRow = row();
-        offlineRow.setGravity(Gravity.CENTER_VERTICAL);
-        offlineRow.setPadding(dp(4), dp(12), dp(4), dp(6));
-        LinearLayout offlineCopy = column(0);
-        TextView offlineTitle = label(fa ? "راه افتادن صدای تماس حتی بدون وای‌فای"
-                : "Start call audio even without Wi-Fi", 14, TEXT, Gravity.START);
-        offlineTitle.setTypeface(uiTypeface(true));
-        offlineCopy.addView(offlineTitle);
-        offlineCopy.addView(label(fa ? "باز کردن پورت ۵۵۵۵ برای adb تا روشن و خاموش شدن بعدی"
-                : "Open ADB port 5555 until the next reboot", 11, MUTED, Gravity.START), matchWithTop(2));
-        offlineRow.addView(offlineCopy, weighted());
-        Switch offlineSwitch = new Switch(this);
-        boolean offlineEnabled = getSharedPreferences("direct_adb", MODE_PRIVATE).getBoolean("offline_tcpip_5555", true);
-        offlineSwitch.setChecked(offlineEnabled);
-        offlineSwitch.setThumbTintList(ColorStateList.valueOf(PRIMARY));
-        offlineSwitch.setOnClickListener(v -> {
-            boolean wantOn = offlineSwitch.isChecked();
-            if (wantOn) {
-                offlineSwitch.setChecked(false);
-                showOfflineAudioPortDialog(offlineSwitch);
-            } else {
-                getSharedPreferences("direct_adb", MODE_PRIVATE).edit()
-                        .putBoolean("offline_tcpip_5555", false).apply();
-                toast(fa ? "پورت ۵۵۵۵ در روشن و خاموش شدن بعدی بسته می‌شود"
-                         : "Port 5555 will close on the next reboot");
-            }
-        });
-        offlineRow.addView(offlineSwitch);
-        itamasCard.addView(offlineRow, matchWithTop(8));
-
-        itamasCard.addView(itamasStatus, matchWithTop(6));
-        root.addView(itamasCard, matchWithTop(10));
-
         root.addView(sectionTitle(AppLocalization.t("Phone Role and Diagnosis")), matchWithTop(22));
         TextView agent = secondaryButton(AppLocalization.t("Refresh Agent Status"));
         agent.setOnClickListener(ignored -> refreshAgent(true));
         root.addView(agent, matchWithTop(10));
-        agentRefreshResult = label(agentRefreshMessage, 12, agentRefreshColor, Gravity.START);
-        agentRefreshResult.setPadding(dp(12), dp(8), dp(12), dp(8));
-        agentRefreshResult.setBackground(rounded(SURFACE, 12, BORDER, 1));
-        agentRefreshResult.setVisibility(agentRefreshMessage.isEmpty() ? View.GONE : View.VISIBLE);
-        root.addView(agentRefreshResult, matchWithTop(6));
-        TextView heartbeat = secondaryButton(AppLocalization.t("Send Cloud Heartbeat Now"));
-        TextView heartbeatResult = description("");
-        heartbeatResult.setVisibility(View.GONE);
-        heartbeat.setOnClickListener(ignored -> {
-            if (!heartbeat.isEnabled()) return;
-            heartbeat.setEnabled(false);
-            heartbeatResult.setText(AppLocalization.t("It is being sent, please wait..."));
-            heartbeatResult.setVisibility(View.VISIBLE);
-            new Thread(() -> {
-                String message;
-                try {
-                    if (RelayEgressGate.shared.isBlocked()) throw new IllegalStateException(AppLocalization.t("Pure local mode is on, no cloud heartbeat sent"));
-                    if (RuntimeMode.isStandalone(this)) StandaloneAgentService.sendManualHeartbeat();
-                    else if (!new JSONObject(new AgentClient(this).sendHeartbeat()).optBoolean("accepted", false))
-                        throw new IllegalStateException(AppLocalization.t("Agent has not confirmed that heartbeat is accepted, please retry after upgrading Agent"));
-                    message = AppLocalization.t("Relay has received a heartbeat, please rerun the cloud self-test on your iPhone. This result does not mean that the call link has passed.");
-                } catch (Exception error) {
-                    message = AppLocalization.t("Heartbeat Send Failure:") + DebugRedactor.sanitize(String.valueOf(error.getMessage()));
-                    BridgeLog.error("manual_heartbeat_failed", error);
-                }
-                final String result = message;
-                runOnUiThread(() -> {
-                    heartbeat.setEnabled(true);
-                    heartbeatResult.setText(AppLocalization.t(result));
-                    heartbeatResult.setVisibility(View.VISIBLE);
-                });
-            }, "iTamasManualHeartbeat").start();
-        });
-        root.addView(heartbeat, matchWithTop(10));
-        root.addView(heartbeatResult, matchWithTop(6));
-
-        LinearLayout settingsDebugCard = card(SURFACE, 20);
-        settingsDebugCard.setOrientation(LinearLayout.HORIZONTAL);
-        settingsDebugCard.setGravity(Gravity.CENTER_VERTICAL);
-        settingsDebugCard.setPadding(dp(16), dp(14), dp(12), dp(14));
-        LinearLayout settingsDebugCopy = column(0);
-        TextView settingsDebugTitle = label(AppLocalization.isPersian() ? "حالت دیباگ" : "Debug Mode", 15, TEXT, Gravity.START);
-        settingsDebugTitle.setTypeface(uiTypeface(true));
-        settingsDebugCopy.addView(settingsDebugTitle);
-        settingsDebugCopy.addView(label(AppLocalization.isPersian()
-                ? "ثبت گزارش‌های فنی (به‌طور پیش‌فرض خاموش برای جلوگیری از کندی)"
-                : "Record diagnostic logs (off by default to keep performance fast)", 12, MUTED, Gravity.START), matchWithTop(2));
-        settingsDebugCard.addView(settingsDebugCopy, weighted());
-        Switch debugEnabled = new Switch(this);
-        debugEnabled.setThumbTintList(ColorStateList.valueOf(PRIMARY));
-        debugEnabled.setChecked(AppConfig.debugEnabled(this));
-        debugEnabled.setOnCheckedChangeListener((ignored, enabled) -> {
-            BridgeLog.setDebugEnabled(this, enabled);
-            if (!enabled) {
-                realtimeLogging = false;
-                handler.removeCallbacks(debugRefresh);
-            }
-            toast(enabled ? AppLocalization.t("Debug logging enabled") : AppLocalization.t("Debug logging disabled"));
-        });
-        settingsDebugCard.addView(debugEnabled);
-        root.addView(settingsDebugCard, matchWithTop(14));
         }
         if (settingsSection == 8) {
         root.addView(sectionTitle(AppLocalization.isPersian() ? "به‌روزرسانی برنامه" : "App updates"), matchWithTop(22));
@@ -2535,14 +2444,14 @@ public final class MainActivity extends Activity {
         String[] details = fa ? new String[]{
                 "مجوز تلفن و تماس، خواندن وضعیت سیم‌کارت، پیامک و اعلان‌ها را در درخواست‌های برنامه تأیید کنید. برای نمایش مخاطبین، دسترسی مخاطبین را از صفحه مخاطبین فعال کنید. بلوتوث را روشن بگذارید و مجوز دستگاه‌های نزدیک را بدهید.",
                 "در تنظیمات اندروید، iTamas را به‌عنوان برنامه پیش‌فرض تلفن انتخاب کنید. سپس در بخش تماس‌ها یا «تماس و صدا»، سیم‌کارت موردنظر برای تماس را انتخاب کنید.",
-                standalone ? "در «عامل و مجوزها» وارد «راه‌اندازی پل صوتی» شوید و روش دسترسی مناسب دستگاه، مانند ADB یا Root، را طبق راهنما فعال کنید. سرویس را اجرا کنید و وضعیت آن را در «سلامت سیستم» بررسی کنید." : "در «عامل و مجوزها»، محیط Linux/AVF و عامل را طبق راهنمای همان بخش نصب و اجرا کنید. سپس «راه‌اندازی پل صوتی» را باز کنید و دسترسی ADB یا Root را برقرار کنید. وضعیت را در «سلامت سیستم» بررسی کنید.",
+                "در «تماس و صدا» وارد «راه‌اندازی پل صوتی» شوید و اتصال مستقیم (Wireless Debugging) را طبق راهنما فعال کنید. سپس وضعیت آن را در «سلامت سیستم» بررسی کنید.",
                 "در «عامل و مجوزها»، تنظیمات را ذخیره و عامل را اجرا کنید. برای همگام‌سازی پیامک، مجوزهای پیامک را در بخش «پیام‌ها» فعال کنید. برنامه را هنگام جفت‌سازی باز نگه دارید.",
                 "روی آیفون برنامه iTamas را باز کنید. برای اتصال نزدیک، بلوتوث و مجوزهای درخواستی برنامه را فعال کنید. برای اتصال از طریق شبکه، هر دو دستگاه را به یک شبکه قابل‌دسترسی مشترک یا شبکه خصوصی تنظیم‌شده وصل کنید.",
                 "در اندروید روی «اتصال به آیفون» بزنید. در آیفون دستگاه اندرویدی را از بخش بلوتوث انتخاب کنید. درخواست‌های تأیید دو دستگاه را بپذیرید. پس از اتصال، وضعیت داشبورد و «سلامت سیستم» را بررسی کنید و یک تماس آزمایشی بگیرید."
         } : new String[]{
                 "Grant phone, calling, SIM status, SMS and notification permissions when prompted. Allow contacts from the Contacts page. Turn on Bluetooth and allow nearby devices.",
                 "Set iTamas as the default phone app in Android settings. Select your calling SIM in Calls or Calls and Audio.",
-                standalone ? "Open Audio Bridge setup under Agent and Permissions. Enable the supported ADB or Root access method and start the service. Check System health." : "Install and start Linux/AVF and its Agent under Agent and Permissions. Open Audio Bridge setup and enable ADB or Root access. Check System health.",
+                "Open Audio Bridge setup under Calls and Audio. Enable Direct Connection (Wireless Debugging) and start the service. Check System health.",
                 "Save the Agent configuration and start its service. Allow SMS permissions under Messages to sync texts. Keep the app open while pairing.",
                 "Open iTamas on iPhone. For nearby pairing, enable Bluetooth and requested permissions. For network pairing, connect both devices to a reachable shared or configured private network.",
                 "Tap Connect To iPhone on Android to start pairing. On iPhone open the add/connect Android screen and select the Android device. Confirm pairing on both devices. Check the dashboard and System health, then place a test call."
@@ -2635,7 +2544,7 @@ public final class MainActivity extends Activity {
                 if (!dialerRoleHeld()) requestDialerRole();
                 else chooseDefaultCallAccount();
             }
-            case 2 -> { settingsSection = 3; showPage(Page.SETTINGS); }
+            case 2 -> { settingsSection = 1; showPage(Page.SETTINGS); }
             case 3 -> {
                 settingsSection = agentOnline ? 2 : 3;
                 showPage(Page.SETTINGS);
@@ -3062,6 +2971,30 @@ public final class MainActivity extends Activity {
         block.setLayoutDirection(AppLocalization.isPersian()
                 ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         block.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        int screenDp = Math.round(getResources().getDisplayMetrics().widthPixels
+                / getResources().getDisplayMetrics().density);
+        int width = Math.min(132, Math.max(88, Math.round(screenDp * 0.32f)));
+        int wordmarkHeight = Math.round(width * 408f / 1776f);
+        int iconSize = Math.max(24, Math.min(30, Math.round(wordmarkHeight * 0.94f)));
+
+        ImageView appIcon = new ImageView(this);
+        int appIconId = getResources().getIdentifier("itamas_icon", "drawable", getPackageName());
+        if (appIconId != 0) appIcon.setImageResource(appIconId);
+        appIcon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        appIcon.setContentDescription("iTamas");
+        final int iconRadius = dp(Math.max(6, Math.round(iconSize * 0.25f)));
+        appIcon.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), iconRadius);
+            }
+        });
+        appIcon.setClipToOutline(true);
+        appIcon.setClickable(true);
+        appIcon.setFocusable(true);
+        appIcon.setOnClickListener(v -> v.animate().scaleX(.91f).scaleY(.91f).alpha(.75f)
+                .setDuration(110).withEndAction(() -> v.animate().scaleX(1f).scaleY(1f)
+                        .alpha(1f).setDuration(180).start()).start());
+        animateButton(appIcon);
         ImageView logo = new ImageView(this);
         int imageId = getResources().getIdentifier(darkMode
                 ? "itamas_wordmark_dark" : "itamas_wordmark_light", "drawable", getPackageName());
@@ -3069,18 +3002,30 @@ public final class MainActivity extends Activity {
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         logo.setAdjustViewBounds(true);
         logo.setContentDescription("iTAMAS");
-        int screenDp = Math.round(getResources().getDisplayMetrics().widthPixels
-                / getResources().getDisplayMetrics().density);
-        int width = Math.min(140, Math.max(92, Math.round(screenDp * 0.34f)));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(width), dp(width * 408f / 1776f));
-        params.gravity = Gravity.CENTER_VERTICAL;
         logo.setClickable(true);
         logo.setFocusable(true);
         logo.setOnClickListener(v -> v.animate().scaleX(.91f).scaleY(.91f).alpha(.75f)
                 .setDuration(110).withEndAction(() -> v.animate().scaleX(1f).scaleY(1f)
                         .alpha(1f).setDuration(180).start()).start());
         animateButton(logo);
-        block.addView(logo, params);
+
+        // Keep the brand lockup LTR ([appIcon][iTamas]) in both Persian and English
+        // so the app icon sits directly in front of the "i" of iTamas.
+        LinearLayout brandGroup = new LinearLayout(this);
+        brandGroup.setOrientation(LinearLayout.HORIZONTAL);
+        brandGroup.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        brandGroup.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(iconSize), dp(iconSize));
+        iconParams.gravity = Gravity.CENTER_VERTICAL;
+        brandGroup.addView(appIcon, iconParams);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(width), dp(wordmarkHeight));
+        params.gravity = Gravity.CENTER_VERTICAL;
+        params.leftMargin = dp(2);
+        brandGroup.addView(logo, params);
+        LinearLayout.LayoutParams brandParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brandParams.gravity = Gravity.CENTER_VERTICAL;
+        block.addView(brandGroup, brandParams);
         block.addView(new View(this), new LinearLayout.LayoutParams(0, dp(44), 1));
         ThemeToggleView theme = new ThemeToggleView(this, darkMode);
         theme.setContentDescription(AppLocalization.isPersian() ? "تغییر تم شب و روز" : "Toggle light and dark theme");
@@ -3393,9 +3338,14 @@ public final class MainActivity extends Activity {
                     agentDetail = healthy
                             ? (paired ? AppLocalization.t("Online") : AppLocalization.t("Reach · No Pair Control Token yet"))
                             : AppLocalization.t("Reach · Agent Report not ready");
-                    if (showResult) setAgentRefreshMessage(
-                            (healthy ? AppLocalization.t("Refreshing Success") : AppLocalization.t("Agent Unprepared")) + "\n" + detail,
-                            healthy ? PRIMARY : WARNING);
+                    if (showResult) {
+                        setAgentRefreshMessage(
+                                (healthy ? AppLocalization.t("Refreshing Success") : AppLocalization.t("Agent Unprepared")) + "\n" + detail,
+                                healthy ? PRIMARY : WARNING);
+                        toast(AppLocalization.isPersian()
+                                ? (healthy ? "سرویس برنامه فعال و آماده است" : "سرویس برنامه آماده نیست")
+                                : (healthy ? "App service is online and ready" : "App service is not ready"));
+                    }
                     updateVisibleStatus();
                 });
                 try {
@@ -3638,7 +3588,22 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshItamasStatus() {
-        if (itamasStatus != null) itamasStatus.setText(AppLocalization.t(ItamasBridgeManager.get(this).status()));
+        if (itamasStatus == null) return;
+        boolean fa = AppLocalization.isPersian();
+        ItamasBridgeManager mgr = ItamasBridgeManager.get(this);
+        if (mgr.privilegeConnected() && mgr.bridgeRunning()) {
+            itamasStatus.setText(fa ? "● پل صوتی متصل و آماده است" : "● Audio bridge connected and ready");
+            itamasStatus.setTextColor(PRIMARY);
+        } else if (mgr.isDirectConnecting()) {
+            itamasStatus.setText(fa ? "● در حال اتصال به پل صوتی…" : "● Connecting to audio bridge…");
+            itamasStatus.setTextColor(BLUE);
+        } else if (mgr.privilegeConnected()) {
+            itamasStatus.setText(fa ? "● دسترسی برقرار است · در حال آماده‌سازی پل صوتی…" : "● Connected · starting audio bridge…");
+            itamasStatus.setTextColor(WARNING);
+        } else {
+            itamasStatus.setText(fa ? "● پل صوتی متصل نیست" : "● Audio bridge not connected");
+            itamasStatus.setTextColor(MUTED);
+        }
     }
 
     private void refreshDebugLog() {

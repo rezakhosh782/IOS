@@ -38,7 +38,7 @@ public final class ItamasBridgeUserService extends Binder {
 
     private final Object lock = new Object();
     private final Object audioLock = new Object();
-    private final BoundedAudioOperation audioOperations = new BoundedAudioOperation(250);
+    private final BoundedAudioOperation audioOperations = new BoundedAudioOperation(1500);
     private String sourceApk = "";
     private String packageName = "";
     private boolean standalonePCM;
@@ -53,7 +53,10 @@ public final class ItamasBridgeUserService extends Binder {
     private volatile LocalOutputMuteController outputMute;
     private volatile String outputStrategy = "vowlan";
     private volatile CallOutputPolicyMute callOutputPolicyMute;
+    private static final int DEVICE_OUT_WIRED_HEADPHONE = 0x8;
+    private static final String VIRTUAL_HEADPHONE_NAME = "iTamas";
     private volatile boolean micMutedByBridge;
+    private volatile boolean virtualHeadphoneActive;
     private final PCMHealthEvidence pcmEvidence = new PCMHealthEvidence();
 
     public ItamasBridgeUserService() {
@@ -65,6 +68,7 @@ public final class ItamasBridgeUserService extends Binder {
         sourceApk = context.getApplicationInfo().sourceDir;
         packageName = context.getPackageName();
         standalonePCM = RuntimeMode.isStandalone(context);
+        try { shellContext(); } catch (Throwable ignored) { }
         Log.i(TAG, ("created uid=" + Process.myUid()).replaceAll("[\\x{2E80}-\\x{9FFF}\\x{F900}-\\x{FAFF}\\x{20000}-\\x{323AF}]+", "[external text]"));
     }
 
@@ -142,14 +146,24 @@ public final class ItamasBridgeUserService extends Binder {
         }
     }
 
+    private static boolean requiresMainLooper(String op) {
+        return "start_bridge".equals(op)
+                || "muted".equals(op)
+                || "output_policy".equals(op)
+                || "audio_snapshot".equals(op)
+                || "mic_muted".equals(op)
+                || "send_sms".equals(op);
+    }
+
     String dispatchLocal(org.json.JSONObject request) throws Exception {
-        // app_process has no application event loop by default. DirectBridgeMain runs it;
-        // use it for framework services that construct Handlers during initialization.
-        if (!"hotspot_set".equals(request.optString("op")) && android.os.Looper.getMainLooper() != null
+        // Keep status and network/shell commands off MainLooper so they execute concurrently
+        // on DirectBridgeMain's worker pool without ever blocking status() or hitting a 5s cap.
+        String op = request.optString("op", "");
+        if (requiresMainLooper(op) && android.os.Looper.getMainLooper() != null
                 && android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
             java.util.concurrent.FutureTask<String> task = new java.util.concurrent.FutureTask<>(() -> dispatchLocal(request));
             new android.os.Handler(android.os.Looper.getMainLooper()).post(task);
-            try { return task.get(5, java.util.concurrent.TimeUnit.SECONDS); }
+            try { return task.get(8, java.util.concurrent.TimeUnit.SECONDS); }
             catch (java.util.concurrent.ExecutionException error) {
                 if (error.getCause() instanceof Exception cause) throw cause;
                 throw new IllegalStateException("service dispatch failed", error.getCause());
@@ -449,7 +463,7 @@ public final class ItamasBridgeUserService extends Binder {
     }
 
     private String setLocalOutputMuted(boolean muted, String transport) throws Exception {
-        return setLocalOutputMuted(muted, transport, "minimum_nonzero_volume");
+        return setLocalOutputMuted(muted, transport, "mute");
     }
 
     private String setLocalOutputMuted(boolean muted, String transport, String policy) throws Exception {
@@ -561,6 +575,12 @@ public final class ItamasBridgeUserService extends Binder {
                     return null;
                 });
             }
+            public String enableVirtualHeadphone() throws Exception {
+                return audioOperations.run(() -> setVirtualHeadphoneState(audio, true));
+            }
+            public void disableVirtualHeadphone() throws Exception {
+                audioOperations.run(() -> { setVirtualHeadphoneState(audio, false); return null; });
+            }
             public void prepareOutputMute(boolean originalMuted) throws Exception {
                 try {
                     callOutputPolicyMute = CallOutputPolicyMute.prepareWithin(
@@ -590,6 +610,45 @@ public final class ItamasBridgeUserService extends Binder {
                 return callOutputPolicyMute != null && callOutputPolicyMute.applied();
             }
         };
+    }
+
+    private String setVirtualHeadphoneState(AudioManager audio, boolean connect) {
+        try {
+            if (connect) {
+                if (virtualHeadphoneActive) return "ok";
+                for (android.media.AudioDeviceInfo device : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                    int type = device.getType();
+                    if (type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                            || type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET) {
+                        CharSequence product = device.getProductName();
+                        if (product != null && VIRTUAL_HEADPHONE_NAME.contentEquals(product)) {
+                            virtualHeadphoneActive = true;
+                            return "ok";
+                        }
+                        return "already_wired";
+                    }
+                }
+                java.lang.reflect.Method setter = AudioManager.class.getMethod(
+                        "setWiredDeviceConnectionState", int.class, int.class, String.class, String.class);
+                setter.invoke(audio, DEVICE_OUT_WIRED_HEADPHONE, 1, "", VIRTUAL_HEADPHONE_NAME);
+                virtualHeadphoneActive = true;
+                return "ok";
+            } else {
+                if (!virtualHeadphoneActive) return "inactive";
+                java.lang.reflect.Method setter = AudioManager.class.getMethod(
+                        "setWiredDeviceConnectionState", int.class, int.class, String.class, String.class);
+                setter.invoke(audio, DEVICE_OUT_WIRED_HEADPHONE, 0, "", VIRTUAL_HEADPHONE_NAME);
+                virtualHeadphoneActive = false;
+                return "disconnected";
+            }
+        } catch (java.lang.reflect.InvocationTargetException error) {
+            Throwable cause = error.getCause() != null ? error.getCause() : error;
+            if (!connect) virtualHeadphoneActive = false;
+            return "err_" + cause.getClass().getSimpleName();
+        } catch (Throwable error) {
+            if (!connect) virtualHeadphoneActive = false;
+            return "err_" + error.getClass().getSimpleName();
+        }
     }
 
     private static boolean isSpeakerOutputActive(AudioManager audio) {
@@ -657,10 +716,46 @@ public final class ItamasBridgeUserService extends Binder {
 
     private String setMobileData(boolean enabled) throws Exception {
         verifyIdentity();
-        runCommand(new String[]{"svc", "data", enabled ? "enable" : "disable"});
+        boolean applied = false;
+        Exception firstFailure = null;
         try {
-            runCommand(new String[]{"settings", "put", "global", "mobile_data", enabled ? "1" : "0"});
+            int dataSub = android.telephony.SubscriptionManager.getDefaultDataSubscriptionId();
+            android.telephony.TelephonyManager tm = android.telephony.SubscriptionManager.isValidSubscriptionId(dataSub)
+                    ? shellTelephony(dataSub)
+                    : shellContext().getSystemService(android.telephony.TelephonyManager.class);
+            if (tm != null) {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    tm.setDataEnabledForReason(android.telephony.TelephonyManager.DATA_ENABLED_REASON_USER, enabled);
+                } else {
+                    tm.getClass().getMethod("setDataEnabled", boolean.class).invoke(tm, enabled);
+                }
+                applied = true;
+            }
+        } catch (Exception error) {
+            firstFailure = error;
+        }
+        try {
+            runCommand(new String[]{"svc", "data", enabled ? "enable" : "disable"}, 3_500L);
+            applied = true;
+        } catch (Exception error) {
+            if (firstFailure == null) firstFailure = error;
+            if (!applied) {
+                try {
+                    runCommand(new String[]{"cmd", "phone", "data", enabled ? "enable" : "disable"}, 3_500L);
+                    applied = true;
+                } catch (Exception ignored) { }
+            }
+        }
+        try {
+            runCommand(new String[]{"settings", "put", "global", "mobile_data", enabled ? "1" : "0"}, 2_000L);
+            int dataSub = android.telephony.SubscriptionManager.getDefaultDataSubscriptionId();
+            if (android.telephony.SubscriptionManager.isValidSubscriptionId(dataSub)) {
+                runCommand(new String[]{"settings", "put", "global", "mobile_data" + dataSub, enabled ? "1" : "0"}, 2_000L);
+            }
         } catch (Exception ignored) { }
+        if (!applied) {
+            throw firstFailure != null ? firstFailure : new IOException("Android mobile data command failed");
+        }
         return "ok";
     }
 
@@ -668,67 +763,96 @@ public final class ItamasBridgeUserService extends Binder {
         verifyIdentity();
         // Keep Bluetooth out of the radios disabled by airplane mode so the
         // paired iPhone remains connected to the gateway.
-        runCommand(new String[]{"settings", "put", "global", "airplane_mode_radios", "cell,wifi,nfc,wimax"});
-        runCommand(new String[]{"settings", "put", "global", "airplane_mode_toggleable_radios", "bluetooth,nfc"});
-        runCommand(new String[]{"cmd", "connectivity", "airplane-mode", enabled ? "enable" : "disable"});
-        String actual = runCommand(new String[]{"settings", "get", "global", "airplane_mode_on"});
-        if (!(enabled ? "1" : "0").equals(actual.trim()))
-            throw new IOException("Android did not apply airplane mode");
+        try { runCommand(new String[]{"settings", "put", "global", "airplane_mode_radios", "cell,wifi,nfc,wimax"}, 2_000L); }
+        catch (Exception ignored) { }
+        try { runCommand(new String[]{"settings", "put", "global", "airplane_mode_toggleable_radios", "bluetooth,nfc"}, 2_000L); }
+        catch (Exception ignored) { }
+        String expected = enabled ? "1" : "0";
+        Exception cmdError = null;
+        try {
+            runCommand(new String[]{"cmd", "connectivity", "airplane-mode", enabled ? "enable" : "disable"}, 4_500L);
+        } catch (Exception error) {
+            cmdError = error;
+        }
+        String actual = "";
+        try { actual = runCommand(new String[]{"settings", "get", "global", "airplane_mode_on"}, 2_000L).trim(); }
+        catch (Exception ignored) { }
+        if (!expected.equals(actual)) {
+            try {
+                runCommand(new String[]{"settings", "put", "global", "airplane_mode_on", expected}, 2_000L);
+                runCommand(new String[]{"am", "broadcast", "-a", "android.intent.action.AIRPLANE_MODE",
+                        "--ez", "state", enabled ? "true" : "false"}, 2_500L);
+                actual = runCommand(new String[]{"settings", "get", "global", "airplane_mode_on"}, 2_000L).trim();
+            } catch (Exception fallbackErr) {
+                if (cmdError == null) cmdError = fallbackErr;
+            }
+        }
+        if (!expected.equals(actual)) {
+            throw new IOException("Android did not apply airplane mode"
+                    + (cmdError == null ? "" : " (" + rootCauseSummary(cmdError) + ")"), cmdError);
+        }
         return "ok";
+    }
+
+    private static long remainingMs(long deadlineElapsed) {
+        return Math.max(0L, deadlineElapsed - android.os.SystemClock.elapsedRealtime());
     }
 
     private String setHotspot(boolean enabled) throws Exception {
         verifyIdentity();
         networkDiagnostic("hotspot", "begin", null);
-        if (waitForHotspot(enabled, 1)) return hotspotPayload(enabled);
+        long deadline = android.os.SystemClock.elapsedRealtime() + (enabled ? 17_000L : 10_000L);
+        if (waitForHotspotUntil(enabled, deadline, 0L)) return hotspotPayload(enabled);
 
         StringBuilder trace = new StringBuilder();
         Exception firstFailure = null;
 
-        // 1. Primary path (exact match to SimBridge/CellularGateway HotspotTool):
-        // Construct TetheringManager directly with ServiceManager("tethering") + shell ContextWrapper.
-        // First try without exempt/entitlement flags (avoids SecurityException on uid=2000),
-        // then retry with exempt=true + shouldShowEntitlementUi=false if rejected (e.g. code 14).
-        try {
-            invokeTetheringManager(enabled, false);
-            if (waitForHotspot(enabled, 14)) return hotspotPayload(enabled);
-            trace.append("tm0=unconfirmed;");
-        } catch (Exception failure) {
-            if (firstFailure == null) firstFailure = failure;
-            trace.append("tm0=").append(rootCauseSummary(failure)).append(';');
-            networkDiagnostic("hotspot", "tethering_manager_failed", failure);
-            if (enabled) {
-                try {
-                    invokeTetheringManager(true, true);
-                    if (waitForHotspot(true, 14)) return hotspotPayload(true);
-                    trace.append("tm1=unconfirmed;");
-                } catch (Exception exemptFailure) {
-                    trace.append("tm1=").append(rootCauseSummary(exemptFailure)).append(';');
-                    networkDiagnostic("hotspot", "tethering_exempt_failed", exemptFailure);
+        // 1. Primary path: TetheringManager with shell ContextWrapper.
+        if (remainingMs(deadline) > 1_500L) {
+            try {
+                invokeTetheringManager(enabled, false, Math.min(4_500L, remainingMs(deadline)));
+                if (waitForHotspotUntil(enabled, deadline, enabled ? 2_500L : 1_800L)) return hotspotPayload(enabled);
+                trace.append("tm0=unconfirmed;");
+            } catch (Exception failure) {
+                if (firstFailure == null) firstFailure = failure;
+                trace.append("tm0=").append(rootCauseSummary(failure)).append(';');
+                networkDiagnostic("hotspot", "tethering_manager_failed", failure);
+                if (enabled && remainingMs(deadline) > 2_500L) {
+                    try {
+                        invokeTetheringManager(true, true, Math.min(4_000L, remainingMs(deadline)));
+                        if (waitForHotspotUntil(true, deadline, 2_000L)) return hotspotPayload(true);
+                        trace.append("tm1=unconfirmed;");
+                    } catch (Exception exemptFailure) {
+                        trace.append("tm1=").append(rootCauseSummary(exemptFailure)).append(';');
+                        networkDiagnostic("hotspot", "tethering_exempt_failed", exemptFailure);
+                    }
                 }
             }
         }
 
         // 2. Direct ITetheringConnector binder fallback with explicit callerPkg="com.android.shell"
-        try {
-            invokeTetheringConnectorDirect(enabled);
-            if (waitForHotspot(enabled, 12)) return hotspotPayload(enabled);
-            trace.append("itc=unconfirmed;");
-        } catch (Exception failure) {
-            if (firstFailure == null) firstFailure = failure;
-            trace.append("itc=").append(rootCauseSummary(failure)).append(';');
-            networkDiagnostic("hotspot", "tethering_connector_failed", failure);
+        if (remainingMs(deadline) > 1_500L) {
+            try {
+                invokeTetheringConnectorDirect(enabled, Math.min(4_000L, remainingMs(deadline)));
+                if (waitForHotspotUntil(enabled, deadline, enabled ? 2_000L : 1_500L)) return hotspotPayload(enabled);
+                trace.append("itc=unconfirmed;");
+            } catch (Exception failure) {
+                if (firstFailure == null) firstFailure = failure;
+                trace.append("itc=").append(rootCauseSummary(failure)).append(';');
+                networkDiagnostic("hotspot", "tethering_connector_failed", failure);
+            }
         }
 
         // 3. WifiManager.startTetheredHotspot (API 30+)
-        if (enabled && Build.VERSION.SDK_INT >= 30) {
+        if (enabled && Build.VERSION.SDK_INT >= 30 && remainingMs(deadline) > 1_800L) {
             try {
                 var wifi = shellContext().getSystemService(android.net.wifi.WifiManager.class);
                 if (wifi != null) {
                     Object config = wifi.getClass().getMethod("getSoftApConfiguration").invoke(wifi);
                     Object accepted = wifi.getClass().getMethod("startTetheredHotspot",
                             Class.forName("android.net.wifi.SoftApConfiguration")).invoke(wifi, config);
-                    if (!Boolean.FALSE.equals(accepted) && waitForHotspot(true, 10)) return hotspotPayload(true);
+                    if (!Boolean.FALSE.equals(accepted) && waitForHotspotUntil(true, deadline, 2_000L))
+                        return hotspotPayload(true);
                 }
             } catch (Exception failure) {
                 if (firstFailure == null) firstFailure = failure;
@@ -739,40 +863,47 @@ public final class ItamasBridgeUserService extends Binder {
 
         // 4. Shell cmd fallbacks (connectivity tethering / wifi start-softap)
         for (String variant : new String[]{"tethering", "tether"}) {
+            long rem = remainingMs(deadline);
+            if (rem < 1_200L) break;
             try {
-                runCommand(new String[]{"cmd", "connectivity", variant, enabled ? "start" : "stop"});
-                if (waitForHotspot(enabled, 8)) return hotspotPayload(enabled);
-            } catch (IOException failure) {
+                runCommand(new String[]{"cmd", "connectivity", variant, enabled ? "start" : "stop"}, Math.min(3_500L, rem));
+                if (waitForHotspotUntil(enabled, deadline, 1_500L)) return hotspotPayload(enabled);
+            } catch (Exception failure) {
                 trace.append(variant).append('=').append(rootCauseSummary(failure)).append(';');
                 networkDiagnostic("hotspot", "connectivity_" + variant + "_failed", failure);
             }
         }
 
         if (enabled) {
-            String[] creds = readHotspotCredentials();
-            String ssid = creds[0].isEmpty() ? "AndroidAP" : creds[0];
-            String pass = creds[1];
-            String[][] softApCmds = pass.isEmpty()
-                    ? new String[][]{
-                        {"cmd", "wifi", "start-softap", ssid, "open"},
-                        {"cmd", "wifi", "start-softap", ssid, "open", "-b", "2"}
+            if (remainingMs(deadline) >= 1_500L) {
+                String[] creds = readHotspotCredentials();
+                String ssid = creds[0].isEmpty() ? "AndroidAP" : creds[0];
+                String pass = creds[1];
+                String[][] softApCmds = pass.isEmpty()
+                        ? new String[][]{
+                            {"cmd", "wifi", "start-softap", ssid, "open"},
+                            {"cmd", "wifi", "start-softap", ssid, "open", "-b", "2"}
+                        }
+                        : new String[][]{
+                            {"cmd", "wifi", "start-softap", ssid, "wpa2", pass},
+                            {"cmd", "wifi", "start-softap", ssid, "wpa2", pass, "-b", "2"}
+                        };
+                for (String[] cmd : softApCmds) {
+                    long rem = remainingMs(deadline);
+                    if (rem < 1_200L) break;
+                    try {
+                        runCommand(cmd, Math.min(3_500L, rem));
+                        if (waitForHotspotUntil(true, deadline, 1_500L)) return hotspotPayload(true);
+                    } catch (Exception failure) {
+                        trace.append("softap=").append(rootCauseSummary(failure)).append(';');
+                        networkDiagnostic("hotspot", "cmd_wifi_softap_failed", failure);
                     }
-                    : new String[][]{
-                        {"cmd", "wifi", "start-softap", ssid, "wpa2", pass},
-                        {"cmd", "wifi", "start-softap", ssid, "wpa2", pass, "-b", "2"}
-                    };
-            for (String[] cmd : softApCmds) {
-                try {
-                    runCommand(cmd);
-                    if (waitForHotspot(true, 8)) return hotspotPayload(true);
-                } catch (Exception failure) {
-                    trace.append("softap=").append(rootCauseSummary(failure)).append(';');
-                    networkDiagnostic("hotspot", "cmd_wifi_softap_failed", failure);
                 }
             }
-        } else {
-            try { runCommand(new String[]{"cmd", "wifi", "stop-softap"}); } catch (Exception ignored) { }
-            if (waitForHotspot(false, 8)) return hotspotPayload(false);
+        } else if (remainingMs(deadline) >= 1_000L) {
+            try { runCommand(new String[]{"cmd", "wifi", "stop-softap"}, Math.min(3_000L, remainingMs(deadline))); }
+            catch (Exception ignored) { }
+            if (waitForHotspotUntil(false, deadline, 1_500L)) return hotspotPayload(false);
         }
 
         throw new IOException("Hotspot failed [" + trace + "]", firstFailure);
@@ -878,15 +1009,21 @@ public final class ItamasBridgeUserService extends Binder {
         return new String[]{"", ""};
     }
 
-    private boolean waitForHotspot(boolean enabled, int attempts) throws Exception {
-        for (int attempt = 0; attempt < attempts; attempt++) {
-            if (attempt > 0) Thread.sleep(300);
-            if (hotspotStatus().equals(Boolean.toString(enabled))) {
+    private boolean waitForHotspotUntil(boolean enabled, long overallDeadline, long maxStepWaitMs) throws Exception {
+        String expected = Boolean.toString(enabled);
+        if (hotspotStatus().equals(expected)) {
+            networkDiagnostic("hotspot", "verified", null);
+            return true;
+        }
+        long stepEnd = Math.min(overallDeadline, android.os.SystemClock.elapsedRealtime() + maxStepWaitMs);
+        while (android.os.SystemClock.elapsedRealtime() < stepEnd) {
+            Thread.sleep(Math.min(250L, Math.max(50L, stepEnd - android.os.SystemClock.elapsedRealtime())));
+            if (hotspotStatus().equals(expected)) {
                 networkDiagnostic("hotspot", "verified", null);
                 return true;
             }
         }
-        return false;
+        return hotspotStatus().equals(expected);
     }
 
     /** Exact match to SimBridge/CellularGateway HotspotTool: always construct TetheringManager
@@ -908,7 +1045,7 @@ public final class ItamasBridgeUserService extends Binder {
         return fallback;
     }
 
-    private void invokeTetheringManager(boolean enabled, boolean exemptFromEntitlement) throws Exception {
+    private void invokeTetheringManager(boolean enabled, boolean exemptFromEntitlement, long timeoutMs) throws Exception {
         if (Build.VERSION.SDK_INT < 30) throw new IOException("Android tethering control requires Android 11 or newer");
         Context context = shellContext();
         Object tethering = createShellTetheringManager(context);
@@ -952,7 +1089,7 @@ public final class ItamasBridgeUserService extends Binder {
                 });
         managerClass.getMethod("startTethering", requestClass, java.util.concurrent.Executor.class,
                 callbackClass).invoke(tethering, request, (java.util.concurrent.Executor) Runnable::run, callback);
-        long deadline = System.currentTimeMillis() + 10_000L;
+        long deadline = System.currentTimeMillis() + Math.max(1_000L, timeoutMs);
         while (System.currentTimeMillis() < deadline) {
             if (completed.await(250, TimeUnit.MILLISECONDS)) break;
             if ("true".equals(hotspotStatus())) {
@@ -968,7 +1105,7 @@ public final class ItamasBridgeUserService extends Binder {
     }
 
     /** Direct ITetheringConnector AIDL call with explicit callerPkg="com.android.shell". */
-    private void invokeTetheringConnectorDirect(boolean enabled) throws Exception {
+    private void invokeTetheringConnectorDirect(boolean enabled, long timeoutMs) throws Exception {
         Class<?> sm = Class.forName("android.os.ServiceManager");
         IBinder binder = (IBinder) sm.getMethod("getService", String.class).invoke(null, "tethering");
         if (binder == null) throw new IOException("no_tethering_binder");
@@ -1000,7 +1137,7 @@ public final class ItamasBridgeUserService extends Binder {
                     } else if (pts.length == 3) {
                         m.invoke(connector, 0, callerPkg, listener);
                     } else continue;
-                    latch.await(5, TimeUnit.SECONDS);
+                    latch.await(Math.max(1_000L, timeoutMs), TimeUnit.MILLISECONDS);
                     return;
                 }
             }
@@ -1018,7 +1155,7 @@ public final class ItamasBridgeUserService extends Binder {
                 } else if (pts.length == 3) {
                     m.invoke(connector, parcel, callerPkg, listener);
                 } else continue;
-                if (!latch.await(8, TimeUnit.SECONDS) && !"true".equals(hotspotStatus())) {
+                if (!latch.await(Math.max(1_000L, timeoutMs), TimeUnit.MILLISECONDS) && !"true".equals(hotspotStatus())) {
                     throw new IOException("itc_timeout");
                 }
                 if (resultCode.get() > 0 && !"true".equals(hotspotStatus())) {
@@ -1461,23 +1598,34 @@ public final class ItamasBridgeUserService extends Binder {
         }
     }
 
+    private static final String[] APN_WIRE_FIELDS = {
+            "name", "apn", "proxy", "port", "user", "password", "mmsc", "type", "protocol"
+    };
+    private static final int MAX_APN_LIST_DETAIL_BYTES = 2_600;
+
     private static JSONObject apnJSONObjectFromCursor(android.database.Cursor cursor) throws Exception {
         JSONObject value = new JSONObject();
         int idIdx = cursor.getColumnIndex("_id");
         String idStr = idIdx >= 0 ? cursor.getString(idIdx) : "";
         value.put("id", idStr == null ? "" : idStr.trim());
-        for (int i = 1; i < APN_COLUMNS.length; i++) {
-            String field = APN_COLUMNS[i];
+        for (String field : APN_WIRE_FIELDS) {
             int idx = cursor.getColumnIndex(field);
             String raw = idx >= 0 ? cursor.getString(idx) : "";
             String entry = (raw == null || "NULL".equals(raw.trim())) ? "" : raw.trim();
-            if ("carrier_enabled".equals(field)) {
-                value.put(field, "1".equals(entry) || "true".equalsIgnoreCase(entry));
-            } else {
+            if (!entry.isEmpty() || "apn".equals(field)) {
                 value.put(field, entry);
             }
         }
         return value;
+    }
+
+    private static int apnEntryPriority(JSONObject obj, String activeApn) {
+        String apnName = obj.optString("apn", "");
+        if (!activeApn.isEmpty() && activeApn.equalsIgnoreCase(apnName)) return 0;
+        String type = obj.optString("type", "").toLowerCase(java.util.Locale.ROOT);
+        if (type.isEmpty() || type.contains("default") || type.equals("*")) return 1;
+        if (type.contains("mms") || type.contains("supl")) return 2;
+        return 3;
     }
 
     private String listApns(int subscription) throws Exception {
@@ -1486,25 +1634,20 @@ public final class ItamasBridgeUserService extends Binder {
         if (active == null) {
             try {
                 String selected = runCommand(new String[]{"content", "query", "--uri",
-                        "content://telephony/carriers/preferapn/subId/" + subscription, "--projection", "_id:apn"});
+                        "content://telephony/carriers/preferapn/subId/" + subscription, "--projection", "_id:apn"}, 3_500L);
                 active = carrierField(selected, "apn");
             } catch (Exception unavailable) {
                 networkDiagnostic("apn", "preferred_query_failed", unavailable);
                 active = "";
             }
         }
-        var profiles = new java.util.LinkedHashSet<String>();
-        var entries = new JSONArray();
-        if (!active.isEmpty()) profiles.add(active);
+        List<JSONObject> collected = new ArrayList<>();
         boolean found = false;
 
         List<JSONObject> directFiltered = queryApnEntriesInProcess(
                 Uri.parse("content://telephony/carriers/sim_apn_list/filtered/subId/" + subscription), null);
         if (directFiltered != null && !directFiltered.isEmpty()) {
-            for (JSONObject obj : directFiltered) {
-                profiles.add(obj.optString("apn", ""));
-                entries.put(obj);
-            }
+            collected.addAll(directFiltered);
             found = true;
         }
         if (!found) {
@@ -1517,10 +1660,7 @@ public final class ItamasBridgeUserService extends Binder {
                 List<JSONObject> directAll = queryApnEntriesInProcess(
                         Uri.parse("content://telephony/carriers"), "numeric='" + numeric + "'");
                 if (directAll != null && !directAll.isEmpty()) {
-                    for (JSONObject obj : directAll) {
-                        profiles.add(obj.optString("apn", ""));
-                        entries.put(obj);
-                    }
+                    collected.addAll(directAll);
                     found = true;
                 }
             }
@@ -1528,16 +1668,15 @@ public final class ItamasBridgeUserService extends Binder {
 
         // CLI fallback only if in-process ContentResolver returned nothing or was denied.
         if (!found) {
-            String projection = String.join(":", APN_COLUMNS);
+            String projection = "_id:" + String.join(":", APN_WIRE_FIELDS);
             try {
                 String rows = runCommand(new String[]{"content", "query", "--uri",
                         "content://telephony/carriers/sim_apn_list/filtered/subId/" + subscription,
-                        "--projection", projection});
+                        "--projection", projection}, 4_000L);
                 for (String row : rows.split("\\r?\\n")) {
                     String apn = carrierField(row, "apn");
                     if (!apn.isEmpty()) {
-                        profiles.add(apn);
-                        entries.put(apnJSONObject(row));
+                        collected.add(apnJSONObject(row));
                         found = true;
                     }
                 }
@@ -1546,17 +1685,43 @@ public final class ItamasBridgeUserService extends Binder {
                 String numeric = shellTelephony(subscription).getSimOperator();
                 if (numeric == null || !numeric.matches("[0-9]{5,6}")) throw new IOException("SIM operator unavailable");
                 String rows = runCommand(new String[]{"content", "query", "--uri", "content://telephony/carriers",
-                        "--projection", projection, "--where", "numeric='" + numeric + "'"});
+                        "--projection", projection, "--where", "numeric='" + numeric + "'"}, 4_000L);
                 if (rows.contains("Exception") || rows.contains("Error")) throw new IOException("Android denied APN access");
                 for (String row : rows.split("\\r?\\n")) {
                     String apn = carrierField(row, "apn");
-                    if (!apn.isEmpty()) { profiles.add(apn); entries.put(apnJSONObject(row)); }
+                    if (!apn.isEmpty()) { collected.add(apnJSONObject(row)); }
                 }
             }
         }
-        networkDiagnostic("apn", "list_verified_count_" + profiles.size(), null);
-        return new JSONObject().put("active", active).put("profiles", new JSONArray(profiles))
-                .put("entries", entries).toString();
+
+        final String activeApn = active == null ? "" : active;
+        collected.sort((a, b) -> Integer.compare(apnEntryPriority(a, activeApn), apnEntryPriority(b, activeApn)));
+
+        // Keep serialized payload strictly under BLE 4096-byte ControlEnvelope limit (including JSON escaping).
+        var seenKeys = new java.util.HashSet<String>();
+        var entries = new JSONArray();
+        var profiles = new java.util.LinkedHashSet<String>();
+        if (!activeApn.isEmpty()) profiles.add(activeApn);
+        int estimatedBytes = 40 + activeApn.getBytes(StandardCharsets.UTF_8).length;
+        for (JSONObject obj : collected) {
+            String apnVal = obj.optString("apn", "");
+            if (apnVal.isEmpty()) continue;
+            String dedupKey = obj.optString("id", "") + "|" + apnVal + "|" + obj.optString("name", "");
+            if (!seenKeys.add(dedupKey)) continue;
+            int itemBytes = obj.toString().getBytes(StandardCharsets.UTF_8).length + 2;
+            if (entries.length() > 0 && estimatedBytes + itemBytes > MAX_APN_LIST_DETAIL_BYTES) {
+                break;
+            }
+            entries.put(obj);
+            profiles.add(apnVal);
+            estimatedBytes += itemBytes;
+        }
+        networkDiagnostic("apn", "list_verified_count_" + entries.length(), null);
+        JSONObject envelope = new JSONObject().put("active", activeApn).put("entries", entries);
+        if (entries.length() == 0 && !profiles.isEmpty()) {
+            envelope.put("profiles", new JSONArray(profiles));
+        }
+        return envelope.toString();
     }
 
     private static String carrierField(String row, String key) {
@@ -1567,12 +1732,11 @@ public final class ItamasBridgeUserService extends Binder {
     private static JSONObject apnJSONObject(String row) throws Exception {
         JSONObject value = new JSONObject();
         value.put("id", carrierField(row, "_id"));
-        for (String field : new String[]{"name", "apn", "proxy", "port", "user", "password", "server", "mmsc",
-                "mmsproxy", "mmsport", "mcc", "mnc", "numeric", "authtype", "type", "protocol",
-                "roaming_protocol", "carrier_enabled", "bearer", "mvno_type", "mvno_match_data"}) {
+        for (String field : APN_WIRE_FIELDS) {
             String entry = carrierField(row, field);
-            if ("carrier_enabled".equals(field)) value.put(field, "1".equals(entry) || "true".equalsIgnoreCase(entry));
-            else value.put(field, entry);
+            if (!entry.isEmpty() || "apn".equals(field)) {
+                value.put(field, entry);
+            }
         }
         return value;
     }
@@ -1608,23 +1772,50 @@ public final class ItamasBridgeUserService extends Binder {
     }
 
     private String runCommand(String[] command) throws Exception {
+        long timeoutMs = (command.length > 0 && ("cmd".equals(command[0]) || "content".equals(command[0])))
+                ? 6_000L : 3_000L;
+        return runCommand(command, timeoutMs);
+    }
+
+    private String runCommand(String[] command, long timeoutMillis) throws Exception {
+        long boundedMs = Math.max(500L, timeoutMillis);
         java.lang.Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
         StringBuilder output = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                process.getInputStream(), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (output.length() > 0) output.append('\n');
-                output.append(line);
-            }
-        }
-        long timeoutSec = (command.length > 0 && ("cmd".equals(command[0]) || "content".equals(command[0]))) ? 10L : 3L;
-        if (!process.waitFor(timeoutSec, TimeUnit.SECONDS)) {
+        Thread readerThread = new Thread(() -> {
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                    process.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    synchronized (output) {
+                        if (output.length() < 65_536) {
+                            if (output.length() > 0) output.append('\n');
+                            output.append(line);
+                        }
+                    }
+                }
+            } catch (IOException ignored) { }
+        }, "itamas-cmd-read");
+        readerThread.setDaemon(true);
+        readerThread.start();
+        boolean finished;
+        try {
+            finished = process.waitFor(boundedMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
             process.destroyForcibly();
+            Thread.currentThread().interrupt();
+            throw new IOException("privileged command interrupted", interrupted);
+        }
+        if (!finished) {
+            process.destroyForcibly();
+            try { process.getInputStream().close(); } catch (IOException ignored) { }
+            try { readerThread.join(250L); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
             throw new IOException("privileged command timed out");
         }
-        if (process.exitValue() != 0) throw new IOException("privileged command failed: " + output);
-        return output.toString();
+        try { readerThread.join(500L); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+        String result;
+        synchronized (output) { result = output.toString(); }
+        if (process.exitValue() != 0) throw new IOException("privileged command failed: " + result);
+        return result;
     }
 
     private String status() {
@@ -1675,6 +1866,12 @@ public final class ItamasBridgeUserService extends Binder {
         }
         try { setLocalOutputMuted(false); }
         catch (Throwable error) { Log.w(TAG, ("restore output during destroy failed" + diagnosticStack(error)).replaceAll("[\\x{2E80}-\\x{9FFF}\\x{F900}-\\x{FAFF}\\x{20000}-\\x{323AF}]+", "[external text]")); }
+        if (virtualHeadphoneActive) {
+            try {
+                AudioManager audio = shellAudioManager();
+                audioOperations.run(() -> { setVirtualHeadphoneState(audio, false); return null; });
+            } catch (Throwable ignored) { virtualHeadphoneActive = false; }
+        }
         if (micMutedByBridge) {
             try { setLocalMicMuted(false); }
             catch (Throwable ignored) { }
