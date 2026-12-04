@@ -242,6 +242,7 @@ public final class PhoneAudioBridge {
                     emit(started, "audio_capabilities", AudioCapabilityProbe.inspect());
                     while (!server.isClosed()) {
                         Socket client = server.accept();
+                        try { client.setTcpNoDelay(true); } catch (IOException ignored) { }
                         if (!gate.awaitAcquire(client, 1500L)) {
                             stats.recordRejectedClient();
                             emit(started, "client_rejected", statsFields(stats.snapshot()));

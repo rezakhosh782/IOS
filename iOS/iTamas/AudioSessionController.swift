@@ -1309,11 +1309,16 @@ final class VoicePCMEncoder: @unchecked Sendable {
     }
 
     func encode(_ buffer: AVAudioPCMBuffer) -> Data {
-        lock.withLock { bufferCount &+= 1 }
         guard let input = buffer.floatChannelData?[0] else { return Data() }
         let frameCount = Int(buffer.frameLength)
         let copied = Array(UnsafeBufferPointer(start: input, count: frameCount))
-        let rate = buffer.format.sampleRate
+        return encodeSamples(copied, sampleRate: buffer.format.sampleRate)
+    }
+
+    func encodeSamples(_ copied: [Float], sampleRate rate: Double) -> Data {
+        lock.withLock { bufferCount &+= 1 }
+        guard !copied.isEmpty, rate > 0 else { return Data() }
+        let frameCount = copied.count
 
         lock.lock()
         defer { lock.unlock() }

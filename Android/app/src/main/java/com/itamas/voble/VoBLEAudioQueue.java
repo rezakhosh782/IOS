@@ -26,9 +26,17 @@ public final class VoBLEAudioQueue {
             droppedFrames++;
         }
         frames.addLast(new Frame(sequence, payload));
+        notifyAll();
     }
 
     public synchronized Frame poll() {
+        return frames.pollFirst();
+    }
+
+    public synchronized Frame pollWait(long timeoutMillis) throws InterruptedException {
+        if (frames.isEmpty() && timeoutMillis > 0) {
+            wait(timeoutMillis);
+        }
         return frames.pollFirst();
     }
 
@@ -40,6 +48,7 @@ public final class VoBLEAudioQueue {
 
     public synchronized void clear() {
         frames.clear();
+        notifyAll();
     }
 
     public synchronized boolean consumeDiscontinuity() {

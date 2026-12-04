@@ -15,7 +15,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
+import javax.crypto.Cipher;
 import javax.crypto.Mac;
+import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 public final class VoBLEPairingManager {
@@ -91,6 +93,11 @@ public final class VoBLEPairingManager {
         @Override public byte[] pairingKey() { return pairingKey.clone(); }
         @Override public String toString() { return "PairingMaterial(sas=redacted,key=redacted)"; }
     }
+
+    public static final byte[] CONTROL_GCM_PREFIX = "GCM1".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] CONTROL_GCM_AAD_PREFIX = "voble-ctrl-v1".getBytes(StandardCharsets.US_ASCII);
+
+    public record EncryptedControl(byte[] ciphertext, byte[] tag) {}
 
     public record SessionKeys(byte[] control, byte[] media, byte[] reconnect) {
         public SessionKeys {
@@ -354,6 +361,103 @@ public final class VoBLEPairingManager {
         } catch (GeneralSecurityException | RuntimeException error) {
             return false;
         }
+    }
+
+    public static boolean isControlGcmPayload(byte[] payload) {
+        return payload != null && payload.length >= CONTROL_GCM_PREFIX.length
+                && payload[0] == CONTROL_GCM_PREFIX[0]
+                && payload[1] == CONTROL_GCM_PREFIX[1]
+                && payload[2] == CONTROL_GCM_PREFIX[2]
+                && payload[3] == CONTROL_GCM_PREFIX[3];
+    }
+
+    private static byte[] controlGcmAad(
+            byte[] sessionId, String command, String callId, long generation, byte[] nonce) {
+        byte[] cmdBytes = (command == null ? "" : command).getBytes(StandardCharsets.UTF_8);
+        byte[] callBytes = (callId == null ? "" : callId).getBytes(StandardCharsets.UTF_8);
+        ByteArrayOutputStream out = new ByteArrayOutputStream(
+                CONTROL_GCM_AAD_PREFIX.length + sessionId.length + cmdBytes.length + callBytes.length + 26);
+        out.write(CONTROL_GCM_AAD_PREFIX, 0, CONTROL_GCM_AAD_PREFIX.length);
+        writeUInt16Field(out, sessionId);
+        writeUInt16Field(out, cmdBytes);
+        writeUInt16Field(out, callBytes);
+        byte[] gen = ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putLong(generation).array();
+        out.write(gen, 0, gen.length);
+        out.write(nonce, 0, nonce.length);
+        return out.toByteArray();
+    }
+
+    private static void writeUInt16Field(ByteArrayOutputStream out, byte[] field) {
+        out.write((field.length >>> 8) & 0xff);
+        out.write(field.length & 0xff);
+        out.write(field, 0, field.length);
+    }
+
+    public EncryptedControl encryptControlPayload(
+            String identity, byte[] sessionId, String command, String callId, long generation,
+            byte[] nonce, byte[] plaintext) throws GeneralSecurityException {
+        byte[] pairingKey = credentials.load(identity);
+        if (pairingKey == null) throw new GeneralSecurityException("peer is not paired");
+        try {
+            SessionKeys keys = deriveSessionKeys(pairingKey, sessionId, callId, generation);
+            try {
+                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(keys.control, "AES"),
+                        new GCMParameterSpec(128, nonce));
+                cipher.updateAAD(controlGcmAad(sessionId, command, callId, generation, nonce));
+                byte[] joined = cipher.doFinal(plaintext);
+                int cipherLen = joined.length - VoBLEProtocol.AUTH_TAG_LENGTH;
+                byte[] prefixed = new byte[CONTROL_GCM_PREFIX.length + cipherLen];
+                System.arraycopy(CONTROL_GCM_PREFIX, 0, prefixed, 0, CONTROL_GCM_PREFIX.length);
+                System.arraycopy(joined, 0, prefixed, CONTROL_GCM_PREFIX.length, cipherLen);
+                byte[] tag = Arrays.copyOfRange(joined, cipherLen, joined.length);
+                return new EncryptedControl(prefixed, tag);
+            } finally {
+                keys.clear();
+            }
+        } finally {
+            Arrays.fill(pairingKey, (byte) 0);
+        }
+    }
+
+    public synchronized byte[] decryptControlPayload(
+            String identity, byte[] sessionId, String command, String callId, long generation,
+            byte[] nonce, byte[] prefixedCiphertext, byte[] tag) throws GeneralSecurityException {
+        if (!isControlGcmPayload(prefixedCiphertext) || nonce == null || nonce.length != 12
+                || tag == null || tag.length != VoBLEProtocol.AUTH_TAG_LENGTH) {
+            throw new GeneralSecurityException("invalid encrypted control payload");
+        }
+        byte[] pairingKey = credentials.load(identity);
+        if (pairingKey == null) throw new GeneralSecurityException("peer is not paired");
+        try {
+            SessionKeys keys = deriveSessionKeys(pairingKey, sessionId, callId, generation);
+            try {
+                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(keys.control, "AES"),
+                        new GCMParameterSpec(128, nonce));
+                cipher.updateAAD(controlGcmAad(sessionId, command, callId, generation, nonce));
+                int cipherLen = prefixedCiphertext.length - CONTROL_GCM_PREFIX.length;
+                byte[] joined = new byte[cipherLen + tag.length];
+                System.arraycopy(prefixedCiphertext, CONTROL_GCM_PREFIX.length, joined, 0, cipherLen);
+                System.arraycopy(tag, 0, joined, cipherLen, tag.length);
+                return cipher.doFinal(joined);
+            } finally {
+                keys.clear();
+            }
+        } finally {
+            Arrays.fill(pairingKey, (byte) 0);
+        }
+    }
+
+    public synchronized boolean acceptControlReplay(
+            String identity, byte[] nonce, long timestampMillis, long nowMillis) {
+        VoBLEReplayWindow window = replay.computeIfAbsent(
+                identity, ignored -> new VoBLEReplayWindow(30_000L, 256));
+        boolean accepted = window.accept(nonce, timestampMillis, nowMillis);
+        if (accepted) {
+            credentials.clearPrevious(identity);
+        }
+        return accepted;
     }
 
     public byte[] signSessionMessage(

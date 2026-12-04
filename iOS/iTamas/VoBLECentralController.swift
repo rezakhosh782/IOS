@@ -706,17 +706,19 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         let payload = try JSONSerialization.data(withJSONObject: body)
         let keys = try VoBLESessionAuthenticator.deriveSessionKeys(
             pairingKey: peer.pairingKey, sessionID: sessionID, callID: callID, generation: generation)
-        let unsigned = VoBLEControlEnvelope(
-            command: command, callID: callID, generation: generation,
-            sessionID: sessionID, nonce: nonce, ciphertext: payload,
-            authenticationTag: Data(repeating: 0, count: 16))
-        let prefix = try unsigned.encoded().dropLast(16)
-        let tag = try VoBLESessionAuthenticator.tag(
-            message: authenticationMessage(nonce: nonce, timestampMillis: timestamp, payload: Data(prefix)),
-            key: keys.control)
+        let aad = controlGCMAAD(sessionID: sessionID, command: command, callID: callID,
+                                generation: generation, nonce: nonce)
+        let sealed = try AES.GCM.seal(
+            payload,
+            using: SymmetricKey(data: keys.control),
+            nonce: AES.GCM.Nonce(data: nonce),
+            authenticating: aad)
+        var wireCiphertext = Data(Self.controlGCMPrefix)
+        wireCiphertext.append(sealed.ciphertext)
         let encoded = try VoBLEControlEnvelope(
             command: command, callID: callID, generation: generation,
-            sessionID: sessionID, nonce: nonce, ciphertext: payload, authenticationTag: tag).encoded()
+            sessionID: sessionID, nonce: nonce, ciphertext: wireCiphertext,
+            authenticationTag: sealed.tag).encoded()
 
         return try await commandMailbox.perform(
             requestID: requestID, generation: generation, timeout: timeout
@@ -1267,21 +1269,74 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         }
     }
 
+    private static let controlGCMPrefix = Data("GCM1".utf8)
+    private static let controlGCMAADPrefix = Data("voble-ctrl-v1".utf8)
+
+    private func controlGCMAAD(
+        sessionID: Data, command: String, callID: String, generation: UInt64, nonce: Data
+    ) -> Data {
+        let cmdData = Data(command.utf8)
+        let callData = Data(callID.utf8)
+        var out = Data()
+        out.reserveCapacity(Self.controlGCMAADPrefix.count + sessionID.count + cmdData.count + callData.count + 26)
+        out.append(Self.controlGCMAADPrefix)
+        for field in [sessionID, cmdData, callData] {
+            var len = UInt16(field.count).bigEndian
+            withUnsafeBytes(of: &len) { out.append(contentsOf: $0) }
+            out.append(field)
+        }
+        var gen = generation.bigEndian
+        withUnsafeBytes(of: &gen) { out.append(contentsOf: $0) }
+        out.append(nonce)
+        return out
+    }
+
     private func handleControlMessage(_ data: Data) {
         do {
             let envelope = try VoBLEControlEnvelope.decode(data)
-            guard let peer = activePeer,
-                  let body = try JSONSerialization.jsonObject(with: envelope.ciphertext) as? [String: Any],
-                  let timestampValue = body["timestamp_ms"] as? NSNumber else { throw VoBLECentralError.invalidResponse }
-            let timestamp = timestampValue.int64Value
+            guard let peer = activePeer else { throw VoBLECentralError.invalidResponse }
             let keys = try VoBLESessionAuthenticator.deriveSessionKeys(
                 pairingKey: peer.pairingKey, sessionID: envelope.sessionID,
                 callID: envelope.callID, generation: envelope.generation)
-            guard VoBLESessionAuthenticator.authenticate(
-                message: authenticationMessage(nonce: envelope.nonce, timestampMillis: timestamp, payload: Data(data.dropLast(16))),
-                tag: envelope.authenticationTag, key: keys.control),
-                  replayWindow.accept(nonce: envelope.nonce,
-                    timestamp: Date(timeIntervalSince1970: Double(timestamp) / 1_000)) else { throw VoBLECentralError.authenticationFailed }
+            let body: [String: Any]
+            let timestamp: Int64
+            if envelope.ciphertext.starts(with: Self.controlGCMPrefix) {
+                guard envelope.nonce.count == 12, envelope.authenticationTag.count == 16 else {
+                    throw VoBLECentralError.authenticationFailed
+                }
+                let aad = controlGCMAAD(
+                    sessionID: envelope.sessionID, command: envelope.command,
+                    callID: envelope.callID, generation: envelope.generation, nonce: envelope.nonce)
+                let box = try AES.GCM.SealedBox(
+                    nonce: AES.GCM.Nonce(data: envelope.nonce),
+                    ciphertext: Data(envelope.ciphertext.dropFirst(Self.controlGCMPrefix.count)),
+                    tag: envelope.authenticationTag)
+                let plaintext = try AES.GCM.open(box, using: SymmetricKey(data: keys.control), authenticating: aad)
+                guard let decoded = try JSONSerialization.jsonObject(with: plaintext) as? [String: Any],
+                      let timestampValue = decoded["timestamp_ms"] as? NSNumber else {
+                    throw VoBLECentralError.invalidResponse
+                }
+                timestamp = timestampValue.int64Value
+                guard replayWindow.accept(
+                    nonce: envelope.nonce,
+                    timestamp: Date(timeIntervalSince1970: Double(timestamp) / 1_000)
+                ) else { throw VoBLECentralError.authenticationFailed }
+                body = decoded
+            } else {
+                guard let decoded = try JSONSerialization.jsonObject(with: envelope.ciphertext) as? [String: Any],
+                      let timestampValue = decoded["timestamp_ms"] as? NSNumber else {
+                    throw VoBLECentralError.invalidResponse
+                }
+                timestamp = timestampValue.int64Value
+                guard VoBLESessionAuthenticator.authenticate(
+                    message: authenticationMessage(nonce: envelope.nonce, timestampMillis: timestamp, payload: Data(data.dropLast(16))),
+                    tag: envelope.authenticationTag, key: keys.control),
+                      replayWindow.accept(nonce: envelope.nonce,
+                        timestamp: Date(timeIntervalSince1970: Double(timestamp) / 1_000)) else {
+                    throw VoBLECentralError.authenticationFailed
+                }
+                body = decoded
+            }
             consecutiveMetadataFailures = 0
             if envelope.command == "response", let requestID = body["request_id"] as? String {
                 commandMailbox.resolve(VoBLEControlResponse(

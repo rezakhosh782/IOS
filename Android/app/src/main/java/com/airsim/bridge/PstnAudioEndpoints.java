@@ -179,9 +179,9 @@ final class PstnAudioEndpoints implements AutoCloseable {
             int recordBuffer = recommendedBuffer(
                     AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
                             AudioFormat.ENCODING_PCM_16BIT), SAMPLE_RATE);
-            int trackBuffer = recommendedBuffer(
+            int trackBuffer = recommendedTrackBuffer(
                     AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO,
-                            AudioFormat.ENCODING_PCM_16BIT), SAMPLE_RATE);
+                            AudioFormat.ENCODING_PCM_16BIT));
 
             AudioAttributes.Builder captureAttributes = new AudioAttributes.Builder();
             invoke(captureAttributes, "setInternalCapturePreset",
@@ -277,6 +277,11 @@ final class PstnAudioEndpoints implements AutoCloseable {
 
     private static int recommendedBuffer(int minBuffer, int sampleRate) {
         return Math.max(minBuffer, Math.max(BridgeProtocol.FRAME_BYTES * 10, sampleRate / 50 * 8));
+    }
+
+    /** Low-latency uplink injection buffer (~60 ms or HAL minimum) to keep iPhone->peer voice snappy. */
+    private static int recommendedTrackBuffer(int minBuffer) {
+        return Math.max(minBuffer, BridgeProtocol.FRAME_BYTES * 3);
     }
 
     private static AudioFormat format(int channels) {

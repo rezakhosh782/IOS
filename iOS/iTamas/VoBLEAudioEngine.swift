@@ -19,10 +19,12 @@ final class VoBLEAudioEngine: ObservableObject {
     private let transport: VoBLEGATTMediaTransport
     private let enableVoiceProcessing: (AVAudioEngine) throws -> Void
     private let installInputTap: (AVAudioInputNode, AVAudioFormat?, @escaping AVAudioNodeTapBlock) throws -> Void
+    private let usesCustomCaptureTap: Bool
     private var gate = VoBLEAudioStartGate()
     var callKitAudioActive: Bool { gate.callKitAudioActive }
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
+    private var captureSink: AVAudioSinkNode?
     private var encoder: VoicePCMEncoder?
     private var playbackTask: Task<Void, Never>?
     private var playbackGeneration = UUID()
@@ -69,12 +71,13 @@ final class VoBLEAudioEngine: ObservableObject {
     init(transport: VoBLEGATTMediaTransport,
          enableVoiceProcessing: @escaping (AVAudioEngine) throws -> Void = {
              try $0.inputNode.setVoiceProcessingEnabled(true)
-         }, installInputTap: @escaping (AVAudioInputNode, AVAudioFormat?, @escaping AVAudioNodeTapBlock) throws -> Void = {
-             try CallAudioGraph.installCapture($0, format: $1, block: $2)
-         }) {
+         }, installInputTap: ((AVAudioInputNode, AVAudioFormat?, @escaping AVAudioNodeTapBlock) throws -> Void)? = nil) {
         self.transport = transport
         self.enableVoiceProcessing = enableVoiceProcessing
-        self.installInputTap = installInputTap
+        self.usesCustomCaptureTap = installInputTap != nil
+        self.installInputTap = installInputTap ?? {
+            try CallAudioGraph.installCapture($0, format: $1, block: $2)
+        }
     }
 
     func setMediaReady(_ ready: Bool) {
@@ -142,14 +145,49 @@ final class VoBLEAudioEngine: ObservableObject {
             let input = engine.inputNode
             let inputFormat = input.outputFormat(forBus: 0)
             guard inputFormat.channelCount > 0 else { throw VoiceAudioError.microphoneUnavailable }
-            phase = "install_capture_tap"
-            try installInputTap(input, nil) {
-                [weak self, weak encoder] buffer, _ in
-                guard let encoded = encoder?.encode(buffer), !encoded.isEmpty else { return }
-                Task { @MainActor [weak self] in self?.acceptCaptured(encoded) }
-            }
-            captureInstalled = true
             inputRate = inputFormat.sampleRate
+            if !usesCustomCaptureTap,
+               inputFormat.commonFormat == .pcmFormatFloat32,
+               inputFormat.sampleRate > 0 {
+                // AVAudioSinkNode delivers every 20 ms VoiceProcessingIO slice immediately,
+                // avoiding AVAudioNode.installTap's mandatory ~100 ms Apple buffering delay.
+                phase = "install_capture_sink"
+                let rate = inputFormat.sampleRate
+                let channels = Int(inputFormat.channelCount)
+                let interleaved = inputFormat.isInterleaved
+                let sink = AVAudioSinkNode { [weak self, weak encoder] _, frameCount, audioBufferList in
+                    let count = Int(frameCount)
+                    guard count > 0, let encoder else { return noErr }
+                    let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: audioBufferList))
+                    guard let first = buffers.first, let rawData = first.mData else { return noErr }
+                    let floats = rawData.assumingMemoryBound(to: Float.self)
+                    let copied: [Float]
+                    if interleaved && channels > 1 {
+                        var mono = [Float](repeating: 0, count: count)
+                        for idx in 0..<count { mono[idx] = floats[idx * channels] }
+                        copied = mono
+                    } else {
+                        copied = Array(UnsafeBufferPointer(start: floats, count: count))
+                    }
+                    let encoded = encoder.encodeSamples(copied, sampleRate: rate)
+                    if !encoded.isEmpty {
+                        Task { @MainActor [weak self] in self?.acceptCaptured(encoded) }
+                    }
+                    return noErr
+                }
+                engine.attach(sink)
+                engine.connect(input, to: sink, format: inputFormat)
+                self.captureSink = sink
+                captureInstalled = false
+            } else {
+                phase = "install_capture_tap"
+                try installInputTap(input, nil) {
+                    [weak self, weak encoder] buffer, _ in
+                    guard let encoded = encoder?.encode(buffer), !encoded.isEmpty else { return }
+                    Task { @MainActor [weak self] in self?.acceptCaptured(encoded) }
+                }
+                captureInstalled = true
+            }
             }
             phase = "start_engine"
             engine.prepare()
@@ -283,8 +321,13 @@ final class VoBLEAudioEngine: ObservableObject {
         pendingCapture.removeAll(keepingCapacity: true)
         if let engine {
             if captureInstalled { engine.inputNode.removeTap(onBus: 0) }
+            if let sink = captureSink {
+                engine.disconnectNodeInput(sink)
+                engine.detach(sink)
+            }
             engine.stop()
         }
+        captureSink = nil
         captureInstalled = false
         player?.stop(); player = nil; engine = nil; encoder = nil; running = false
     }

@@ -473,16 +473,29 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
         try {
             if (!channel.isReady(deviceId)) throw new SecurityException("peer is not authenticated");
             VoBLEProtocol.ControlEnvelope envelope = VoBLEProtocol.decodeControl(value);
-            JSONObject body = new JSONObject(new String(envelope.ciphertext(), StandardCharsets.UTF_8));
-            long timestamp = body.getLong("timestamp_ms");
             String identity = peerIdentities.get(deviceId);
             if (identity == null) throw new SecurityException("peer identity is unavailable");
-            byte[] authenticated = Arrays.copyOf(value, value.length - VoBLEProtocol.AUTH_TAG_LENGTH);
-            boolean valid = pairingManager.authenticate(
-                    identity, envelope.sessionId(), envelope.callId(), envelope.generation(),
-                    envelope.nonce(), timestamp, authenticated,
-                    envelope.authenticationTag(), System.currentTimeMillis());
-            if (!valid) throw new SecurityException("control authentication failed");
+            JSONObject body;
+            if (VoBLEPairingManager.isControlGcmPayload(envelope.ciphertext())) {
+                byte[] plaintext = pairingManager.decryptControlPayload(
+                        identity, envelope.sessionId(), envelope.command(), envelope.callId(),
+                        envelope.generation(), envelope.nonce(),
+                        envelope.ciphertext(), envelope.authenticationTag());
+                body = new JSONObject(new String(plaintext, StandardCharsets.UTF_8));
+                long timestamp = body.getLong("timestamp_ms");
+                if (!pairingManager.acceptControlReplay(identity, envelope.nonce(), timestamp, System.currentTimeMillis())) {
+                    throw new SecurityException("control replay rejected");
+                }
+            } else {
+                body = new JSONObject(new String(envelope.ciphertext(), StandardCharsets.UTF_8));
+                long timestamp = body.getLong("timestamp_ms");
+                byte[] authenticated = Arrays.copyOf(value, value.length - VoBLEProtocol.AUTH_TAG_LENGTH);
+                boolean valid = pairingManager.authenticate(
+                        identity, envelope.sessionId(), envelope.callId(), envelope.generation(),
+                        envelope.nonce(), timestamp, authenticated,
+                        envelope.authenticationTag(), System.currentTimeMillis());
+                if (!valid) throw new SecurityException("control authentication failed");
+            }
             String requestId = body.getString("request_id");
             String action = normalizeAction(envelope.command());
             BridgeLog.info("voble_control_received command=" + action
@@ -1304,18 +1317,14 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
         body.put("timestamp_ms", timestamp);
         byte[] nonce = new byte[12];
         random.nextBytes(nonce);
-        byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
-        VoBLEProtocol.ControlEnvelope unsigned = new VoBLEProtocol.ControlEnvelope(
-                command, callId == null ? "" : callId, generation,
-                sessionId, nonce, payload, new byte[16]);
-        byte[] encoded = VoBLEProtocol.encodeControl(unsigned);
-        byte[] prefix = Arrays.copyOf(encoded, encoded.length - VoBLEProtocol.AUTH_TAG_LENGTH);
+        byte[] plaintext = body.toString().getBytes(StandardCharsets.UTF_8);
+        String safeCallId = callId == null ? "" : callId;
         String identity = peerIdentities.get(deviceId);
-        byte[] tag = pairingManager.signSessionMessage(
-                identity, sessionId, callId, generation, nonce, timestamp, prefix);
+        VoBLEPairingManager.EncryptedControl encrypted = pairingManager.encryptControlPayload(
+                identity, sessionId, command, safeCallId, generation, nonce, plaintext);
         VoBLEProtocol.ControlEnvelope signed = new VoBLEProtocol.ControlEnvelope(
-                command, callId == null ? "" : callId, generation,
-                sessionId, nonce, payload, tag);
+                command, safeCallId, generation,
+                sessionId, nonce, encrypted.ciphertext(), encrypted.tag());
         byte[] signedBytes = VoBLEProtocol.encodeControl(signed);
         BridgeLog.info("voble_control_response_bytes bytes=" + signedBytes.length);
         boolean sent = gatt.indicateControl(deviceId, signedBytes);
