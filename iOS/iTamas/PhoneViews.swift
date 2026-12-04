@@ -75,18 +75,10 @@ enum SMSVerificationCodeExtractor {
 
     private static let specs: [PatternSpec] = {
         let raw: [(String, Int, Int, Int, Bool)] = [
-            ("(" + strongKeyword + #")([^0-9
-]{0,24}(?:?
-[^0-9
-]{0,12})?)([0-9]{4,8})"#, 1, 2, 3, false),
-            (#"([0-9]{4,8})([^0-9
-]{0,24})("# + strongKeyword + ")", 3, 2, 1, false),
-            ("(" + genericKeyword + #")([^0-9
-]{0,18}(?:?
-[^0-9
-]{0,8})?)([0-9]{4,8})"#, 1, 2, 3, true),
-            (#"([0-9]{4,8})([^0-9
-]{0,16})("# + genericKeyword + ")", 3, 2, 1, true),
+            ("(" + strongKeyword + #")([^0-9\r\n]{0,24}(?:\r?\n[^0-9\r\n]{0,12})?)([0-9]{4,8})"#, 1, 2, 3, false),
+            (#"([0-9]{4,8})([^0-9\r\n]{0,24})("# + strongKeyword + ")", 3, 2, 1, false),
+            ("(" + genericKeyword + #")([^0-9\r\n]{0,18}(?:\r?\n[^0-9\r\n]{0,8})?)([0-9]{4,8})"#, 1, 2, 3, true),
+            (#"([0-9]{4,8})([^0-9\r\n]{0,16})("# + genericKeyword + ")", 3, 2, 1, true),
         ]
         return raw.compactMap { pattern, kwG, gapG, codeG, isGen in
             guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
