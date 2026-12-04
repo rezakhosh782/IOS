@@ -359,10 +359,10 @@ final class SystemLiveActivityStore: LiveActivityStore {
               state.bluetoothOnline == true,
               state.vowlanOnline != true,
               state.cloudOnline != true else { return nil }
-        // Android sends a keepalive every 90s; 600s (10 min) prevents false offline
-        // flickers during Android Doze, iOS background suspension, or Recent Apps swipe-away
-        // while AccessorySetupKit + CoreBluetooth keep the BLE link alive.
-        return now.addingTimeInterval(600)
+        // Android sends a keepalive every 55s; 150s (~2.7x margin) prevents false offline
+        // flickers during Android Doze or brief background pauses while ensuring Dynamic Island
+        // reliably flips offline if the BLE link drops silently.
+        return now.addingTimeInterval(150)
     }
 
     func create(_ state: iTamasCallActivityAttributes.ContentState) throws -> String {
@@ -508,7 +508,7 @@ final class LiveActivityController {
               request.state.bluetoothOnline == true,
               request.state.vowlanOnline != true,
               request.state.cloudOnline != true else { return }
-        guard Date().timeIntervalSince(lastUpdateAt) >= 60.0 else { return }
+        guard Date().timeIntervalSince(lastUpdateAt) >= 45.0 else { return }
         desired = Request(state: request.state, appIsActive: request.appIsActive, force: true)
         revision &+= 1
         needsSync = true
@@ -532,11 +532,11 @@ final class LiveActivityController {
                 guard current.vowlanOnline != true, current.cloudOnline != true else { continue }
                 if bluetoothReady {
                     // Keep Dynamic Island & Lock Screen online across background relaunch;
-                    // staleDate (10 min) will automatically flip to offline only if BLE truly dies.
+                    // staleDate (150s) will automatically flip to offline if BLE truly dies.
                     if current.phase == .standby, current.bluetoothOnline == true {
                         await activity.update(ActivityContent(
                             state: current,
-                            staleDate: Date().addingTimeInterval(600),
+                            staleDate: Date().addingTimeInterval(150),
                             relevanceScore: 75.0
                         ))
                     }
@@ -640,11 +640,13 @@ final class LiveActivityController {
                         if !request.appIsActive && !criticalChange && !meaningfulMetricChange {
                             continue
                         }
-                        let minInterval: TimeInterval = criticalChange ? 0.0 : (meaningfulMetricChange ? 1.0 : 2.5)
+                        // Instant (0s) for online/offline/SMS/missed-call; 5s cap for battery/signal
+                        // metrics so Dynamic Island stays responsive without exhausting ActivityKit budget.
+                        let minInterval: TimeInterval = criticalChange ? 0.0 : (meaningfulMetricChange ? 5.0 : 8.0)
                         if minInterval > 0 && elapsed < minInterval {
                             if !request.appIsActive {
-                                // Still deliver meaningful background updates right away instead of risking suspension.
-                                if !meaningfulMetricChange { continue }
+                                // Skip bursty metric updates inside the 5s window in background to avoid overload.
+                                continue
                             } else {
                                 let wait = minInterval - elapsed
                                 deferredSyncTask?.cancel()

@@ -25,6 +25,7 @@ protocol VoBLERadioIO: AnyObject {
 extension VoBLERadioIO {
     func observe(_ peripheral: CBPeripheral) {}
     func clearObserved() {}
+    func connect(_ id: UUID, enableAutoReconnect: Bool) { connect(id) }
 }
 
 @MainActor
@@ -50,13 +51,18 @@ final class VoBLESystemRadioIO: VoBLERadioIO {
         observed[id] ?? manager?.retrievePeripherals(withIdentifiers: [id]).first
     }
     func connect(_ id: UUID) {
+        connect(id, enableAutoReconnect: true)
+    }
+    func connect(_ id: UUID, enableAutoReconnect: Bool) {
         guard let value = peripheral(id) else { return }
         var options: [String: Any] = [
             CBConnectPeripheralOptionNotifyOnConnectionKey: true,
             CBConnectPeripheralOptionNotifyOnDisconnectionKey: true,
             CBConnectPeripheralOptionNotifyOnNotificationKey: true,
         ]
-        if #available(iOS 17.0, *) { options[CBConnectPeripheralOptionEnableAutoReconnect] = true }
+        if enableAutoReconnect, #available(iOS 17.0, *) {
+            options[CBConnectPeripheralOptionEnableAutoReconnect] = true
+        }
         manager?.connect(value, options: options)
     }
     func cancel(_ id: UUID) {
@@ -154,7 +160,10 @@ final class VoBLERadioController: NSObject, ObservableObject {
         for id in sessions.keys { cancel(peripheralID: id) }
         trace("scan_stopped")
     }
-    func connect(peripheralID: UUID) { guard enabled, poweredOn else { return }; io.connect(peripheralID) }
+    func connect(peripheralID: UUID, enableAutoReconnect: Bool = true) {
+        guard enabled, poweredOn else { return }
+        io.connect(peripheralID, enableAutoReconnect: enableAutoReconnect)
+    }
     func cancel(peripheralID: UUID) { io.cancel(peripheralID) }
     func peripheral(_ id: UUID) -> CBPeripheral? { io.peripheral(id) }
     func rescan() {

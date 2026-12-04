@@ -180,9 +180,12 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                 if (pendingBluetoothRestart != null) mainHandler.removeCallbacks(pendingBluetoothRestart);
                 pendingBluetoothRestart = () -> {
                     pendingBluetoothRestart = null;
-                    if (!destroyed) startAdvertisingWithRetry();
+                    if (!destroyed) {
+                        if (gatt != null) gatt.close();
+                        startAdvertisingWithRetry();
+                    }
                 };
-                mainHandler.postDelayed(pendingBluetoothRestart, 450L);
+                mainHandler.postDelayed(pendingBluetoothRestart, 900L);
             } else if (state == BluetoothAdapter.STATE_TURNING_OFF || state == BluetoothAdapter.STATE_OFF) {
                 if (state == BluetoothAdapter.STATE_TURNING_OFF) {
                     notifyPeerDisconnectingBeforeClose();
@@ -739,6 +742,9 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
             pendingPairingCode = "";
             diagnostics = VoBLEDiagnostics.idle(RuntimeMode.agentLabel(this));
             publishDiagnostics();
+            mainHandler.postDelayed(() -> {
+                if (!destroyed && gatt != null) gatt.refreshAdvertisingIfIdle();
+            }, 350L);
         }); } catch (java.util.concurrent.RejectedExecutionException error) {
             // close() also retires peers during onDestroy, after queues shut down.
             if (!destroyed) throw error;
@@ -841,7 +847,7 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                     .put("radio_slots", SimSlotJson.radioSlots(this));
             String fingerprint = metricsFingerprint(metrics, battery);
             long now = android.os.SystemClock.elapsedRealtime();
-            if (fingerprint.equals(lastPushedMetrics) && now - lastPushedMetricsAt < 90_000L) return;
+            if (fingerprint.equals(lastPushedMetrics) && now - lastPushedMetricsAt < 55_000L) return;
             lastPushedMetrics = fingerprint;
             lastPushedMetricsAt = now;
             sendControl(target.deviceId, target.sessionId, "", 0, "metrics_update", metrics);

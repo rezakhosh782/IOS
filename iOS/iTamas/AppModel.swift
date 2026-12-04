@@ -393,6 +393,7 @@ final class AppModel: ObservableObject {
     let incomingSMSNotifier = IncomingSMSNotifier()
     let liveActivity = LiveActivityController()
     private var liveActivityAgentPage = 0
+    private var bleOfflineLiveActivityTask: Task<Void, Never>?
 
     private let historyStore: LocalHistoryStore
     private let pairedDeviceDefaults: UserDefaults
@@ -2036,7 +2037,8 @@ final class AppModel: ObservableObject {
                         await central.refreshDeviceInformation()
                         await self.flushSeen()
                     }
-                } else if state == .scanning || state == .stopped || state == .bluetoothUnavailable {
+                } else if state == .scanning || state == .stopped || state == .bluetoothUnavailable
+                            || { if case .failed = state { return true }; return false }() {
                     self.handleVoBLEConnectionAlert(connected: false)
                 }
                 if ConnectionModePreference.selected() == .bluetooth {
@@ -2048,18 +2050,6 @@ final class AppModel: ObservableObject {
         central.$bluetoothSignalLevel
             .dropFirst()
             .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.refreshVoBLELiveActivity() }
-            .store(in: &cancellables)
-        central.$bluetoothRSSI
-            .dropFirst()
-            .removeDuplicates { previous, current in
-                switch (previous, current) {
-                case (nil, nil): return true
-                case let (a?, b?): return abs(a - b) < 3
-                default: return false
-                }
-            }
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshVoBLELiveActivity() }
             .store(in: &cancellables)
@@ -2241,7 +2231,7 @@ final class AppModel: ObservableObject {
         backgroundStandby.resumeAfterCall()
     }
 
-    private func refreshVoBLELiveActivity(force: Bool = false) {
+    private func refreshVoBLELiveActivity(force: Bool = false, allowGraceBypass: Bool = false) {
         Task { [weak self] in
             guard let self else { return }
             // Resolve NOW, not when this task was queued. A captured active
@@ -2250,15 +2240,33 @@ final class AppModel: ObservableObject {
                 ?? self.lifecycleRecord(from: self.activeCall)
             let bleState = self.voble.state
             let bluetoothReady = bleState == .ready
-            // On background relaunches (after Recent Apps swipe-away or OS wake), CoreBluetooth
-            // passes through .connecting -> .connected -> .authenticating before .ready (~400ms).
-            // Never flash Dynamic Island / Lock Screen to .offline during those transitional states.
-            if !self.appIsActive, call == nil, !bluetoothReady {
+            if bluetoothReady || call != nil {
+                self.bleOfflineLiveActivityTask?.cancel()
+                self.bleOfflineLiveActivityTask = nil
+            } else if !allowGraceBypass {
                 switch bleState {
                 case .connecting, .connected, .authenticating, .scanning:
+                    // Give brief background relaunches / transient reconnects a short grace window
+                    // (4s background, 2s foreground) so they never flicker, then reliably mark
+                    // Dynamic Island & Lock Screen offline if the link stays disconnected.
+                    if self.bleOfflineLiveActivityTask == nil {
+                        let graceSeconds: Double = self.appIsActive ? 2.0 : 4.0
+                        if !self.appIsActive {
+                            self.vobleHub.radio.extendBackgroundWake(seconds: graceSeconds + 2.5)
+                        }
+                        self.bleOfflineLiveActivityTask = Task { @MainActor [weak self] in
+                            try? await Task.sleep(for: .seconds(graceSeconds))
+                            guard !Task.isCancelled, let self else { return }
+                            self.bleOfflineLiveActivityTask = nil
+                            if self.voble.state != .ready {
+                                self.refreshVoBLELiveActivity(force: true, allowGraceBypass: true)
+                            }
+                        }
+                    }
                     return
                 case .stopped, .bluetoothUnavailable, .failed, .ready:
-                    break
+                    self.bleOfflineLiveActivityTask?.cancel()
+                    self.bleOfflineLiveActivityTask = nil
                 }
             }
             // A BLE state notification may arrive while another transport owns the

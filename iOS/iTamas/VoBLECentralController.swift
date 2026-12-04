@@ -349,6 +349,9 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
     private var deviceInformationRevision: UInt64 = 0
     private var deviceInformationRequestInFlight = false
     private var consecutiveMetadataFailures = 0
+    private var consecutiveEncryptionFailures = 0
+    private var connectCooldownUntil: Date = .distantPast
+    private var deferredConnectTask: Task<Void, Never>?
     private var deviceInformationRefreshTask: Task<Void, Never>?
     private var lastMetricsUpdateAt: Date = .distantPast
     private var rssiSamplingTask: Task<Void, Never>?
@@ -429,6 +432,8 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         print(String(describing: "[iTamas VoBLE Connection] stop").replacingOccurrences(of: "[\\x{2E80}-\\x{9FFF}\\x{F900}-\\x{FAFF}\\x{20000}-\\x{323AF}]+", with: "[external text]", options: .regularExpression))
 #endif
         enabled = false; explicitPairingPeripheral = nil
+        deferredConnectTask?.cancel(); deferredConnectTask = nil
+        consecutiveEncryptionFailures = 0; connectCooldownUntil = .distantPast
         if ownsRadio { radio.stop() }
         queuedPeer = nil
         cancelCurrentConnection()
@@ -776,6 +781,22 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
             if reconnectBarrier.permitsConnection { continueAfterCancellation() }
             return
         }
+        if !forceReconnect, !restored, Date() < connectCooldownUntil {
+            let wait = connectCooldownUntil.timeIntervalSinceNow
+            if wait > 0.05 {
+                deferredConnectTask?.cancel()
+                deferredConnectTask = Task { @MainActor [weak self, weak value] in
+                    try? await Task.sleep(for: .seconds(wait))
+                    guard !Task.isCancelled, let self, let value, self.enabled else { return }
+                    self.deferredConnectTask = nil
+                    if self.peripheral == nil {
+                        self.connect(value, restored: false, forceReconnect: true)
+                    }
+                }
+                return
+            }
+        }
+        deferredConnectTask?.cancel(); deferredConnectTask = nil
         resetConnection(keepingPeripheral: true)
         targetPeripheralID = value.identifier
         radio.attach(self, peripheralID: value.identifier)
@@ -785,7 +806,8 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
             apply(.connected)
             value.discoverServices([Self.serviceUUID])
         } else {
-            radio.connect(peripheralID: value.identifier)
+            let useAutoReconnect = consecutiveEncryptionFailures == 0
+            radio.connect(peripheralID: value.identifier, enableAutoReconnect: useAutoReconnect)
             scheduleConnectionTimeout(for: value)
         }
     }
@@ -1398,6 +1420,9 @@ extension VoBLECentralController: @preconcurrency CBCentralManagerDelegate {
             return
         }
         connectionTimeoutTask?.cancel(); connectionTimeoutTask = nil
+        deferredConnectTask?.cancel(); deferredConnectTask = nil
+        consecutiveEncryptionFailures = 0
+        connectCooldownUntil = .distantPast
         systemReconnecting = false
         traceConnectionEvent(phase: "connected", title: "VoBLE is connected")
         apply(.connected)
@@ -1450,6 +1475,15 @@ extension VoBLECentralController: @preconcurrency CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         if reconnectBarrier.finish(peripheral.identifier) { continueAfterCancellation(); return }
         guard self.peripheral === peripheral else { return }
+        if let nsError = error as NSError?, nsError.domain == CBErrorDomain,
+           nsError.code == 15 || nsError.code == 14 {
+            consecutiveEncryptionFailures += 1
+            let backoff: TimeInterval = consecutiveEncryptionFailures == 1 ? 1.5
+                : (consecutiveEncryptionFailures == 2 ? 3.0
+                : (consecutiveEncryptionFailures == 3 ? 5.0 : 8.0))
+            connectCooldownUntil = Date().addingTimeInterval(backoff)
+            radio.cancel(peripheralID: peripheral.identifier)
+        }
         traceConnectionEvent(
             phase: "connect_failed",
             title: "VoBLE Connection Failed",
@@ -1489,6 +1523,9 @@ extension VoBLECentralController: @preconcurrency CBCentralManagerDelegate {
         if isReconnecting {
             systemReconnecting = true
             apply(.restored(peripheral.identifier))
+            // Keep shared scanning active even during OS auto-reconnect so rotated BLE
+            // addresses (e.g. after Android Bluetooth toggle) are immediately discovered.
+            if enabled { radio.scanIfNeeded() }
         }
         else {
             apply(.disconnected(error?.localizedDescription))

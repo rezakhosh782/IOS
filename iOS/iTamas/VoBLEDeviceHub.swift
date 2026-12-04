@@ -20,7 +20,11 @@ final class VoBLEDeviceSession {
 
 enum VoBLEAutoReconnectPolicy {
     static func delay(forAttempt attempt: Int) -> TimeInterval {
-        attempt <= 1 ? 0.2 : (attempt <= 3 ? 0.5 : 1.0)
+        if attempt <= 1 { return 0.5 }
+        if attempt == 2 { return 1.0 }
+        if attempt == 3 { return 2.0 }
+        if attempt <= 5 { return 4.0 }
+        return 8.0
     }
 
     static func shouldReconnect(
