@@ -21,7 +21,7 @@ record AudioWatchdogSnapshot(boolean muted, int volume, int mode, boolean speake
             boolean minimumPolicy = captureSafe || "minimum_volume".equals(fields.get("output_policy"));
             int minimum = Integer.parseInt(fields.getOrDefault("minimum_volume", "-1"));
             if (minimum < -1 || minimum > 1000) throw new IllegalArgumentException();
-            String evidence = java.util.List.of("pcm_event", "pcm_initialized", "pcm_capture", "pcm_route",
+            String evidence = java.util.List.of("virtual_hp", "pcm_event", "pcm_initialized", "pcm_capture", "pcm_route",
                     "pcm_profile", "pcm_pstn_interceptable", "pcm_audio_mode", "pcm_mode_redirect",
                     "pcm_down_bytes", "pcm_down_peak", "pcm_up_bytes", "pcm_up_peak", "output_policy",
                     "pcm_failure", "pcm_error_phase", "pcm_error_code", "pcm_error_class", "pcm_failure_count").stream()
@@ -44,9 +44,10 @@ record AudioWatchdogSnapshot(boolean muted, int volume, int mode, boolean speake
     boolean targetSatisfied() {
         if (preservesVolume) return true; // User volume is not an output-policy fault.
         if (speaker) return false;
+        boolean virtualHp = mediaEvidence != null && mediaEvidence.contains("virtual_hp=true");
         return minimumVolumePolicy
                 ? minimumVolume >= (requiresUnmutedCapture ? 1 : 0) && volume == minimumVolume
                     && (!requiresUnmutedCapture || !muted)
-                : ((muted && volume <= 1) || volume == 0);
+                : (virtualHp || (muted && volume <= 1) || volume == 0);
     }
 }

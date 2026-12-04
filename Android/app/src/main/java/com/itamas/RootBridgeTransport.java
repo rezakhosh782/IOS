@@ -50,11 +50,25 @@ final class RootBridgeTransport implements PrivilegedBridgeCoordinator.Transport
         int port = prefs.getInt("bridge_port", -1);
         String token = prefs.getString("bridge_token", "");
         if (port <= 0 || token == null || !token.matches("[0-9a-f]{48}")) return null;
+        String currentApk = context.getApplicationInfo().sourceDir;
+        long currentMtime = currentApk != null ? new File(currentApk).lastModified() : -1L;
+        String savedApk = prefs.getString("bridge_apk_path", "");
+        long savedMtime = prefs.getLong("bridge_apk_mtime", -1L);
+        boolean apkMatches = currentApk != null && currentApk.equals(savedApk) && currentMtime == savedMtime;
+        String expectedRev = "service_revision=" + ItamasBridgeUserService.SERVICE_REVISION;
         for (int attempt = 0; attempt < 2; attempt++) {
             RootBridgeTransport transport = new RootBridgeTransport(null, port, token, null);
             try {
-                transport.status();
-                BridgeLog.info("direct_adb_reattached_localhost port=" + port);
+                String statusLine = transport.status();
+                if (!apkMatches || statusLine == null || !statusLine.contains(expectedRev)) {
+                    BridgeLog.info("direct_adb_stale_daemon_restarting port=" + port
+                            + " apk_match=" + apkMatches + " expected=" + expectedRev);
+                    try { transport.close(); } catch (Exception ignored) { }
+                    prefs.edit().remove("bridge_port").remove("bridge_token")
+                            .remove("bridge_apk_path").remove("bridge_apk_mtime").apply();
+                    return null;
+                }
+                BridgeLog.info("direct_adb_reattached_localhost port=" + port + " " + expectedRev);
                 return transport;
             } catch (Exception ignored) {
                 try { Thread.sleep(150); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
@@ -113,10 +127,14 @@ final class RootBridgeTransport implements PrivilegedBridgeCoordinator.Transport
             while (SystemClock.elapsedRealtime() < deadline) {
                 try {
                     transport.status();
+                    String apkPath = context.getApplicationInfo().sourceDir;
+                    long apkMtime = apkPath != null ? new File(apkPath).lastModified() : -1L;
                     context.getSharedPreferences("direct_adb", 0).edit()
                             .putInt("bridge_port", port)
                             .putString("bridge_token", token)
                             .putString("bridge_log", remoteLog)
+                            .putString("bridge_apk_path", apkPath == null ? "" : apkPath)
+                            .putLong("bridge_apk_mtime", apkMtime)
                             .apply();
                     try { stream.close(); } catch (IOException ignored) { }
                     transport.adbStream = null;

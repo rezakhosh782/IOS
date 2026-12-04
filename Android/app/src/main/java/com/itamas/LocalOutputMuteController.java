@@ -41,6 +41,7 @@ final class LocalOutputMuteController {
         void setMuted(boolean muted) throws Exception;
         void setVolume(int volume) throws Exception;
         default int minimumVolume() throws Exception { throw new IOException("minimum volume unsupported"); }
+        default int maxVolume() throws Exception { return 7; }
         default void setSpeakerphoneOff() throws Exception {}
         default void restoreSpeakerphone() throws Exception {}
         default String enableVirtualHeadphone() throws Exception { return "unused"; }
@@ -124,11 +125,15 @@ final class LocalOutputMuteController {
             // virtual headphone sink so capture-coupled MediaTek HALs deliver full VOICE_DOWNLINK.
             String virtualHp = "unused";
             try { virtualHp = backend.enableVirtualHeadphone(); } catch (Exception ignored) { virtualHp = "err"; }
-            if ("ok".equals(virtualHp)) {
+            boolean virtualOk = virtualHp != null && virtualHp.startsWith("ok");
+            if (virtualOk) {
                 try {
                     int minVol = 1;
+                    int maxVol = 7;
                     try { minVol = Math.max(1, backend.minimumVolume()); } catch (Exception ignored) { }
-                    backend.setVolume(minVol);
+                    try { maxVol = Math.max(minVol, backend.maxVolume()); } catch (Exception ignored) { }
+                    int captureVol = Math.min(maxVol, Math.max(2, minVol));
+                    backend.setVolume(captureVol);
                     if (backend.isMuted()) backend.setMuted(false);
                 } catch (Exception ignored) { }
                 try { backend.applyOutputMute(); } catch (Exception ignored) { }
@@ -136,9 +141,9 @@ final class LocalOutputMuteController {
                 try {
                     boolean alreadyMuted = false;
                     try { alreadyMuted = backend.isMuted(); } catch (Exception ignored) { }
-                    int minVol = 0;
-                    try { minVol = Math.max(0, backend.minimumVolume()); } catch (Exception ignored) { }
-                    if (!alreadyMuted || minVol == 0) {
+                    int minVol = 1;
+                    try { minVol = Math.max(1, backend.minimumVolume()); } catch (Exception ignored) { }
+                    if (!alreadyMuted) {
                         backend.setVolume(minVol);
                     }
                 } catch (Exception ignored) { }
@@ -150,7 +155,7 @@ final class LocalOutputMuteController {
             int currentVol = -1;
             try { currentVol = backend.volume(); } catch (Exception ignored) { }
             boolean policyApplied = backend.isOutputPolicyApplied();
-            verifiedMuted = streamMuted || currentVol == 0 || policyApplied || "ok".equals(virtualHp);
+            verifiedMuted = streamMuted || currentVol == 0 || policyApplied || virtualOk;
             if (!verifiedMuted) {
                 // Even if the ROM clamps min volume to 1 and ignores stream mute, keep it at minimum
                 // instead of throwing and rolling back to loud volume.
