@@ -133,26 +133,27 @@ struct VoBLEJitterBuffer: Sendable {
     private var frames: [UInt32: Data] = [:]
     private var expected: UInt32?
     private var started = false
+    private var hasDequeued = false
     private var lastPCM: Data?
     private var seen: Set<UInt32> = []
     private var stableFrameCount = 0
     private(set) var skippedFrames = 0
 
-    init(targetFrames: Int = 4) {
-        self.targetFrames = min(8, max(3, targetFrames))
+    init(targetFrames: Int = 2) {
+        self.targetFrames = min(4, max(2, targetFrames))
     }
 
     mutating func insert(sequence: UInt32, pcm: Data) -> Bool {
         guard pcm.count == 320, !seen.contains(sequence) else { return false }
         if let expected, sequence < expected { return false }
-        if frames.count >= 8, let oldest = frames.keys.min() {
+        if frames.count >= 5, let oldest = frames.keys.min() {
             guard sequence > oldest else { return false }
             frames.removeValue(forKey: oldest)
             skippedFrames += 1
-            // Keep latency bounded after a scheduling stall. Rejecting all new
-            // packets leaves old speech in the buffer and causes repeated PLC.
+            // Keep latency bounded. Pre-startup frames arriving while AVAudioEngine is still
+            // warming up are trimmed to the freshest live voice without inflating targetFrames.
             expected = frames.keys.min()
-            noteDiscontinuity()
+            if hasDequeued { noteDiscontinuity() }
         }
         seen.insert(sequence); frames[sequence] = pcm
         if seen.count > 256, let oldest = seen.min() { seen.remove(oldest) }
@@ -162,7 +163,7 @@ struct VoBLEJitterBuffer: Sendable {
     }
 
     mutating func noteDiscontinuity() {
-        targetFrames = min(8, targetFrames + 1)
+        targetFrames = min(4, targetFrames + 1)
         stableFrameCount = 0
     }
 
@@ -174,16 +175,17 @@ struct VoBLEJitterBuffer: Sendable {
             started = false
             return nil
         }
-        if next > sequence, next - sequence > 8 {
+        if next > sequence, next - sequence > 5 {
             skippedFrames += Int(next - sequence)
             sequence = next
-            noteDiscontinuity()
+            if hasDequeued { noteDiscontinuity() }
         }
+        hasDequeued = true
         expected = sequence &+ 1
         if let pcm = frames.removeValue(forKey: sequence) {
             lastPCM = pcm
             stableFrameCount += 1
-            if stableFrameCount >= 50, targetFrames > 3 {
+            if stableFrameCount >= 25, targetFrames > 2 {
                 targetFrames -= 1
                 stableFrameCount = 0
             }
@@ -228,7 +230,7 @@ private final class VoBLEMediaCodecWorker: @unchecked Sendable {
     struct Snapshot: Sendable {
         var dropped = 0
         var summary = "received=0 replay=0 late=0 invalid=0 skipped=0 concealed=0"
-        var jitterTarget = 4
+        var jitterTarget = 2
     }
 
     struct ReceivedFragment: Sendable {
@@ -382,6 +384,7 @@ final class VoBLEGATTMediaTransport {
     private var notificationCount = 0
     private var batchedNotificationCount = 0
     private let codec: VoBLEMediaCodecWorker
+    var onPlaybackReady: (() -> Void)?
 
     init(writer: any VoBLEMediaWriting,
          codecQueue: DispatchQueue = DispatchQueue(label: "com.example.airsim.voble.media-codec", qos: .userInteractive)) {
@@ -456,7 +459,7 @@ final class VoBLEGATTMediaTransport {
 
     func enqueueCapturedPCM(_ pcm: Data) {
         guard !receiveOnly, identity != nil, pcm.count == 320 else { return }
-        let discontinuity = queued.count + captured.count + (encodingEpoch == epoch ? 1 : 0) >= 4
+        let discontinuity = queued.count + captured.count + (encodingEpoch == epoch ? 1 : 0) >= 3
         if discontinuity {
             if !queued.isEmpty { queued.removeFirst() }
             else if !captured.isEmpty { captured.removeFirst() }
@@ -532,17 +535,20 @@ final class VoBLEGATTMediaTransport {
     }
 
     private func requestPlayback() {
-        guard !requestingPlayback, let identity, playback.count < 3 else { return }
+        guard !requestingPlayback, let identity, playback.count < 2 else { return }
         let epoch = epoch
         requestingPlayback = true
-        codec.dequeue(maximumFrames: 3 - playback.count, identity: identity, epoch: epoch) {
+        codec.dequeue(maximumFrames: 2 - playback.count, identity: identity, epoch: epoch) {
             [weak self] frames, snapshot in
             Task { @MainActor in
                 guard let self else { return }
                 self.requestingPlayback = false
                 if self.identity == identity, self.epoch == epoch {
                     if let snapshot { self.diagnostics = snapshot }
-                    self.playback.append(contentsOf: frames)
+                    if !frames.isEmpty {
+                        self.playback.append(contentsOf: frames)
+                        self.onPlaybackReady?()
+                    }
                 } else if self.identity != nil {
                     self.requestPlayback()
                 }

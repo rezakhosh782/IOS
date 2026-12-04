@@ -281,6 +281,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
     var onEvent: ((VoBLEAndroidEvent) -> Void)?
     var onSMS: ((VoBLEAndroidSMS) -> Void)?
     var onKeepalive: (() -> Void)?
+    var onPeerDisconnecting: (() -> Void)?
     var onAudioDownlinkFragment: ((Data) -> Void)?
     var onReadyToSendAudio: (() -> Void)?
     var onDisconnected: (() -> Void)?
@@ -323,6 +324,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
     private var staleUnsubscriptionTimeout: DispatchWorkItem?
     private var discoveryRetries = 0
     private var bondSubscribeRetries = 0
+    private var audioSubscribeRetries = 0
     private var currentService: CBService?
     private var serviceDiscoveryRetries = 0
     private var discoveredRequiredCharacteristics = false
@@ -476,9 +478,11 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
             let payload = Data(response.detail.utf8)
             if lightweight, let current = deviceInformation {
                 let merged = try AndroidAgentMetadata.mergingMetrics(payload, expectedID: identity, into: current)
+                Self.saveCachedDeviceInformation(merged)
                 if !merged.isVisuallyEquivalent(to: current) { deviceInformation = merged }
             } else {
                 let decoded = try AndroidAgentMetadata.decode(payload, expectedID: identity)
+                Self.saveCachedDeviceInformation(decoded)
                 if decoded != deviceInformation { deviceInformation = decoded }
             }
             await AgentVerboseTraceRecorder.shared.recordEvent(source: "APP", category: "voble", phase: "battery_metadata",
@@ -744,6 +748,29 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         peripheral?.maximumWriteValueLength(for: .withoutResponse) ?? 20
     }
 
+    func ensureAudioSubscribed() {
+        guard let peripheral, peripheral.state == .connected, let audioDownlink else { return }
+        if !audioDownlink.isNotifying {
+            peripheral.setNotifyValue(true, for: audioDownlink)
+            traceConnectionEvent(phase: "audio_subscribe_reasserted", title: "Re-subscribed VoBLE downlink audio")
+        }
+    }
+
+    private static func metadataCacheKey(for agentID: String) -> String {
+        "itamas.voble.cached-metadata.\(agentID)"
+    }
+
+    private static func saveCachedDeviceInformation(_ metadata: AndroidAgentMetadata) {
+        if let data = try? JSONEncoder().encode(metadata) {
+            UserDefaults.standard.set(data, forKey: metadataCacheKey(for: metadata.agentID))
+        }
+    }
+
+    private static func loadCachedDeviceInformation(for agentID: String) -> AndroidAgentMetadata? {
+        guard let data = UserDefaults.standard.data(forKey: metadataCacheKey(for: agentID)) else { return nil }
+        return try? JSONDecoder().decode(AndroidAgentMetadata.self, from: data)
+    }
+
     func writeWithoutResponse(_ data: Data) {
         guard let peripheral, let audioUplink else { return }
         peripheral.writeValue(data, for: audioUplink, type: .withoutResponse)
@@ -916,6 +943,7 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
     private func resetConnection(keepingPeripheral: Bool = false) {
         consecutiveMetadataFailures = 0
         bondSubscribeRetries = 0
+        audioSubscribeRetries = 0
         rssiSamplingTask?.cancel(); rssiSamplingTask = nil
         bluetoothSignalLevel = nil
         bluetoothRSSI = nil
@@ -993,6 +1021,10 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         }
         if settled { onHandshakeSettled?() }
         if state == .ready, previous != .ready {
+            if deviceInformation == nil, let id = authenticatedIdentity,
+               let cached = Self.loadCachedDeviceInformation(for: id) {
+                deviceInformation = cached
+            }
             if let pid = peripheral?.identifier, let observed = lastDiscoveredRSSI[pid] {
                 recordRSSI(observed)
             }
@@ -1356,6 +1388,10 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
             } else if envelope.command == "peer_disconnecting" {
                 radio.extendBackgroundWake(seconds: 5.0)
                 traceConnectionEvent(phase: "peer_disconnecting", title: "Android Bluetooth turning off")
+                // Give Android's Bluetooth stack 1.8s to close cleanly before reconnecting,
+                // preventing immediate writes to stale ATT handles (WRITE_NOT_PERMITTED / CBATTError 1).
+                connectCooldownUntil = Date().addingTimeInterval(1.8)
+                onPeerDisconnecting?()
                 recoverFromStaleReadyConnection(reason: "Android Bluetooth turned off. Waiting to reconnect…")
             } else if envelope.command == "metrics_update" {
                 radio.extendBackgroundWake(seconds: 3.0)
@@ -1366,11 +1402,13 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
                    let data = try? JSONSerialization.data(withJSONObject: body) {
                     if let current = deviceInformation,
                        let merged = try? AndroidAgentMetadata.mergingMetrics(data, expectedID: identity, into: current) {
+                        Self.saveCachedDeviceInformation(merged)
                         if !merged.isVisuallyEquivalent(to: current) {
                             deviceInformation = merged
                             updated = true
                         }
                     } else if let decoded = try? AndroidAgentMetadata.decode(data, expectedID: identity) {
+                        Self.saveCachedDeviceInformation(decoded)
                         if decoded != deviceInformation {
                             deviceInformation = decoded
                             updated = true
@@ -1729,6 +1767,21 @@ extension VoBLECentralController: @preconcurrency CBPeripheralDelegate {
             // Non-essential characteristics (e.g. diagnostics or audio during idle setup)
             // must never tear down authentication if iOS had a stale handle after an Android BT toggle.
             guard characteristic === pairing || characteristic === controlTX else {
+                if characteristic === audioDownlink, audioSubscribeRetries < 3 {
+                    audioSubscribeRetries += 1
+                    let retryRev = connectionRevision
+                    traceConnectionEvent(phase: "audio_subscribe_retry",
+                        title: "Retrying VoBLE downlink audio subscription",
+                        fields: ["attempt": String(audioSubscribeRetries)].merging(errorFields(error)) { _, new in new })
+                    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) { [weak self, weak peripheral, weak characteristic] in
+                        guard let self, let peripheral, let characteristic,
+                              self.connectionRevision == retryRev,
+                              self.acceptsCallback(from: peripheral),
+                              peripheral.state == .connected else { return }
+                        peripheral.setNotifyValue(true, for: characteristic)
+                    }
+                    return
+                }
                 traceConnectionEvent(phase: "optional_subscribe_ignored",
                     title: "Ignored optional characteristic subscription error",
                     fields: errorFields(error))

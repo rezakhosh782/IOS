@@ -64,6 +64,8 @@ public final class VoBLEGattServer implements AutoCloseable {
     private final Set<String> sending = new HashSet<>();
     private final Set<String> audioBatchPeers = new HashSet<>();
     private final Map<String, Integer> sentFragmentCounts = new HashMap<>();
+    private final Map<String, Long> sendingStartedAtNanos = new HashMap<>();
+    private static final long IN_FLIGHT_STALL_TIMEOUT_NANOS = 300_000_000L;
     private final Map<String, AudioSendStats> audioSendStats = new HashMap<>();
     private static final class AudioSendStats {
         long attempts, accepted, queueFull, notSubscribed, previousFailure, sendRejected;
@@ -119,7 +121,7 @@ public final class VoBLEGattServer implements AutoCloseable {
     // Up to 80 ms of audio, including the in-flight packet. Keep the next
     // frame queued so onNotificationSent can feed the stack immediately rather
     // than waiting for the PCM producer's 5 ms retry (which can miss a BLE event).
-    private static final int MAX_QUEUED_AUDIO_FRAMES = 4;
+    private static final int MAX_QUEUED_AUDIO_FRAMES = 3;
     private record Outbound(BluetoothGattCharacteristic characteristic, byte[] value,
                             boolean confirm, boolean packetEnd) {}
 
@@ -289,10 +291,20 @@ public final class VoBLEGattServer implements AutoCloseable {
             stats.notSubscribed++; return false;
         }
         if (notificationFailures.remove(deviceId)) { stats.previousFailure++; return false; }
+        recoverStalledInFlightLocked(deviceId);
         ArrayDeque<Outbound> queue = outbound.get(deviceId);
-        if (queue != null && queue.stream().filter(
-                value -> value.characteristic == audioDownlink && value.packetEnd).count()
-                >= MAX_QUEUED_AUDIO_FRAMES) { stats.queueFull++; return false; }
+        if (queue != null) {
+            long queuedAudio = queue.stream().filter(
+                    value -> value.characteristic == audioDownlink && value.packetEnd).count();
+            if (queuedAudio >= MAX_QUEUED_AUDIO_FRAMES) {
+                // Real-time voice (iTell pattern): drop oldest queued audio frame rather than
+                // rejecting newest so downlink stays fresh and never builds delay.
+                if (!dropOldestQueuedAudioFrameLocked(deviceId, queue)) {
+                    stats.queueFull++;
+                    return false;
+                }
+            }
+        }
         int packetLength = Math.min(512, Math.max(20, negotiatedMtus.getOrDefault(deviceId, 23) - 3));
         List<byte[]> fragments = VoBLEProtocol.encodeAudioFragments(packet, packetLength);
         boolean accepted = enqueue(deviceId, audioDownlink, fragments, false);
@@ -341,6 +353,7 @@ public final class VoBLEGattServer implements AutoCloseable {
             queue.add(new Outbound(characteristic, values.get(index).clone(), confirm,
                     index == values.size() - 1));
         }
+        recoverStalledInFlightLocked(deviceId);
         if (!sending.add(deviceId)) return true;
         return sendNext(deviceId);
     }
@@ -350,6 +363,7 @@ public final class VoBLEGattServer implements AutoCloseable {
         Outbound next = queue == null ? null : queue.peek();
         if (next == null) {
             sending.remove(deviceId);
+            sendingStartedAtNanos.remove(deviceId);
             return true;
         }
         byte[] value = next.value;
@@ -370,11 +384,14 @@ public final class VoBLEGattServer implements AutoCloseable {
         sentFragmentCounts.put(deviceId, count);
         AudioSendStats stats = audioStats(deviceId);
         stats.audioInFlight = next.characteristic == audioDownlink;
-        stats.sentAtNanos = System.nanoTime();
+        long nowNanos = System.nanoTime();
+        stats.sentAtNanos = nowNanos;
+        sendingStartedAtNanos.put(deviceId, nowNanos);
         if (send(deviceId, next.characteristic, value, next.confirm)) return true;
         if (stats.audioInFlight) stats.sendRejected++;
         stats.audioInFlight = false;
         sentFragmentCounts.remove(deviceId);
+        sendingStartedAtNanos.remove(deviceId);
         for (int i = 0; i < count; i++) queue.poll();
         sending.remove(deviceId);
         return false;
@@ -477,6 +494,7 @@ public final class VoBLEGattServer implements AutoCloseable {
                         negotiatedMtus.remove(entry.getKey());
                         outbound.remove(entry.getKey());
                         sending.remove(entry.getKey());
+                        sendingStartedAtNanos.remove(entry.getKey());
                         sentFragmentCounts.remove(entry.getKey());
                         audioBatchPeers.remove(entry.getKey());
                         audioSendStats.remove(entry.getKey());
@@ -530,7 +548,10 @@ public final class VoBLEGattServer implements AutoCloseable {
                     audioBatchPeers.remove(id);
                     audioSendStats.remove(id);
                     inbound.keySet().removeIf(key -> key.startsWith(id + ":"));
-                    synchronized (VoBLEGattServer.this) { sending.remove(id); }
+                    synchronized (VoBLEGattServer.this) {
+                        sending.remove(id);
+                        sendingStartedAtNanos.remove(id);
+                    }
                     channel.disconnect(id);
                     listener.onDisconnected(id);
                     scheduleAdvertisingResumeAfterDisconnect(token);
@@ -629,6 +650,7 @@ public final class VoBLEGattServer implements AutoCloseable {
             if (!isCurrent(token)) return;
             String id = device.getAddress();
             synchronized (VoBLEGattServer.this) {
+                sendingStartedAtNanos.remove(id);
                 ArrayDeque<Outbound> queue = outbound.get(id);
                 Outbound completed = queue == null ? null : queue.peek();
                 AudioSendStats stats = audioStats(id);
@@ -809,6 +831,52 @@ public final class VoBLEGattServer implements AutoCloseable {
         advertise(token);
     }
 
+    /** Recover if the Android BLE stack drops an onNotificationSent callback mid-call. */
+    private void recoverStalledInFlightLocked(String deviceId) {
+        if (!sending.contains(deviceId)) return;
+        Long startedAt = sendingStartedAtNanos.get(deviceId);
+        if (startedAt == null || (System.nanoTime() - startedAt) < IN_FLIGHT_STALL_TIMEOUT_NANOS) return;
+        ArrayDeque<Outbound> queue = outbound.get(deviceId);
+        int inFlight = sentFragmentCounts.getOrDefault(deviceId, 1);
+        sentFragmentCounts.remove(deviceId);
+        sendingStartedAtNanos.remove(deviceId);
+        sending.remove(deviceId);
+        if (queue != null) {
+            for (int i = 0; i < inFlight && !queue.isEmpty(); i++) queue.poll();
+        }
+        com.itamas.BridgeLog.info("voble_gatt_in_flight_stall_recovered dropped=" + inFlight);
+        if (queue != null && !queue.isEmpty() && sending.add(deviceId)) {
+            sendNext(deviceId);
+        }
+    }
+
+    /** Drop the oldest non-in-flight queued audio frame to keep downlink latency bounded. */
+    private boolean dropOldestQueuedAudioFrameLocked(String deviceId, ArrayDeque<Outbound> queue) {
+        int skip = sending.contains(deviceId) ? Math.max(1, sentFragmentCounts.getOrDefault(deviceId, 1)) : 0;
+        var kept = new ArrayDeque<Outbound>(queue.size());
+        int index = 0;
+        boolean dropping = false;
+        boolean dropped = false;
+        for (Outbound item : queue) {
+            if (index < skip) {
+                kept.add(item);
+            } else if (!dropped && (dropping || item.characteristic == audioDownlink)) {
+                dropping = true;
+                if (item.packetEnd) {
+                    dropping = false;
+                    dropped = true;
+                }
+            } else {
+                kept.add(item);
+            }
+            index++;
+        }
+        if (!dropped) return false;
+        queue.clear();
+        queue.addAll(kept);
+        return true;
+    }
+
     private void failStart(int code) {
         close();
         listener.onAdvertisingFailed(code);
@@ -853,6 +921,7 @@ public final class VoBLEGattServer implements AutoCloseable {
         outbound.clear();
         inbound.clear();
         sending.clear();
+        sendingStartedAtNanos.clear();
         sentFragmentCounts.clear();
         audioBatchPeers.clear();
         audioSendStats.clear();

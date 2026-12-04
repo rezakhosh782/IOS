@@ -359,10 +359,10 @@ final class SystemLiveActivityStore: LiveActivityStore {
               state.bluetoothOnline == true,
               state.vowlanOnline != true,
               state.cloudOnline != true else { return nil }
-        // Android sends a keepalive every 55s; 150s (~2.7x margin) prevents false offline
-        // flickers during Android Doze or brief background pauses while ensuring Dynamic Island
-        // reliably flips offline if the BLE link drops silently.
-        return now.addingTimeInterval(150)
+        // Android sends a keepalive every 35s; 90s (~2.5x margin) prevents false offline
+        // flickers during Android Doze while ensuring SpringBoard flips Dynamic Island
+        // offline promptly if the BLE link dies after the app is swiped away.
+        return now.addingTimeInterval(90)
     }
 
     func create(_ state: iTamasCallActivityAttributes.ContentState) throws -> String {
@@ -508,7 +508,7 @@ final class LiveActivityController {
               request.state.bluetoothOnline == true,
               request.state.vowlanOnline != true,
               request.state.cloudOnline != true else { return }
-        guard Date().timeIntervalSince(lastUpdateAt) >= 45.0 else { return }
+        guard Date().timeIntervalSince(lastUpdateAt) >= 30.0 else { return }
         desired = Request(state: request.state, appIsActive: request.appIsActive, force: true)
         revision &+= 1
         needsSync = true
@@ -532,11 +532,11 @@ final class LiveActivityController {
                 guard current.vowlanOnline != true, current.cloudOnline != true else { continue }
                 if bluetoothReady {
                     // Keep Dynamic Island & Lock Screen online across background relaunch;
-                    // staleDate (150s) will automatically flip to offline if BLE truly dies.
+                    // staleDate (90s) will automatically flip to offline if BLE truly dies.
                     if current.phase == .standby, current.bluetoothOnline == true {
                         await activity.update(ActivityContent(
                             state: current,
-                            staleDate: Date().addingTimeInterval(150),
+                            staleDate: Date().addingTimeInterval(90),
                             relevanceScore: 75.0
                         ))
                     }
@@ -623,7 +623,11 @@ final class LiveActivityController {
                         let elapsed = now.timeIntervalSince(lastUpdateAt)
                         let phaseChanged = selected.state.phase != request.state.phase
                             || selected.state.bluetoothOnline != request.state.bluetoothOnline
+                        let hydratingMissingMetrics =
+                            (selected.state.agentBatteryPercent == nil && request.state.agentBatteryPercent != nil)
+                            || ((selected.state.cellularSIMs?.isEmpty ?? true) && !(request.state.cellularSIMs?.isEmpty ?? true))
                         let criticalChange = phaseChanged
+                            || hydratingMissingMetrics
                             || selected.state.missedCallCount != request.state.missedCallCount
                             || selected.state.latestSMSName != request.state.latestSMSName
                             || selected.state.lastEvent != request.state.lastEvent
@@ -634,31 +638,40 @@ final class LiveActivityController {
                             || selected.state.bluetoothSignalLevel != request.state.bluetoothSignalLevel
                             || selected.state.cellLevels != request.state.cellLevels
                             || selected.state.cellularSIMs?.map(\.mode) != request.state.cellularSIMs?.map(\.mode)
-                        // In background/terminated wakes, iOS grants a very short execution slice.
-                        // Never defer phase or real battery/signal changes with Task.sleep (which can be suspended),
-                        // and skip RSSI-only noise while backgrounded to preserve Apple's ActivityKit update budget.
                         if !request.appIsActive && !criticalChange && !meaningfulMetricChange {
                             continue
                         }
-                        // Instant (0s) for online/offline/SMS/missed-call; 5s cap for battery/signal
-                        // metrics so Dynamic Island stays responsive without exhausting ActivityKit budget.
-                        let minInterval: TimeInterval = criticalChange ? 0.0 : (meaningfulMetricChange ? 5.0 : 8.0)
+                        // Instant (0s) for online/offline/SMS/missed-call/initial-hydration;
+                        // 4s (foreground) / 6s (background) coalescing for battery/signal metrics,
+                        // ALWAYS flushing deferred updates via UIBackgroundTask (never dropping real changes).
+                        let minInterval: TimeInterval = criticalChange ? 0.0
+                            : (meaningfulMetricChange ? (request.appIsActive ? 4.0 : 6.0) : 8.0)
                         if minInterval > 0 && elapsed < minInterval {
-                            if !request.appIsActive {
-                                // Skip bursty metric updates inside the 5s window in background to avoid overload.
-                                continue
-                            } else {
-                                let wait = minInterval - elapsed
-                                deferredSyncTask?.cancel()
-                                deferredSyncTask = Task { @MainActor [weak self] in
-                                    try? await Task.sleep(for: .seconds(wait))
-                                    guard !Task.isCancelled, let self else { return }
-                                    self.deferredSyncTask = nil
-                                    self.needsSync = true
-                                    await self.drain()
+                            let wait = minInterval - elapsed
+                            deferredSyncTask?.cancel()
+                            deferredSyncTask = Task { @MainActor [weak self] in
+                                var bgTask: UIBackgroundTaskIdentifier = .invalid
+                                if UIApplication.shared.applicationState != .active {
+                                    bgTask = UIApplication.shared.beginBackgroundTask(withName: "iTamas.LiveActivityDeferred") {
+                                        if bgTask != .invalid {
+                                            UIApplication.shared.endBackgroundTask(bgTask)
+                                            bgTask = .invalid
+                                        }
+                                    }
                                 }
-                                continue
+                                defer {
+                                    if bgTask != .invalid {
+                                        UIApplication.shared.endBackgroundTask(bgTask)
+                                        bgTask = .invalid
+                                    }
+                                }
+                                try? await Task.sleep(for: .seconds(wait))
+                                guard !Task.isCancelled, let self else { return }
+                                self.deferredSyncTask = nil
+                                self.needsSync = true
+                                await self.drain()
                             }
+                            continue
                         }
                     }
                     deferredSyncTask?.cancel()

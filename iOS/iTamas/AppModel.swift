@@ -2022,6 +2022,12 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             Task { await self.liveActivity.renewKeepaliveIfNeeded() }
         }
+        central.onPeerDisconnecting = { [weak self] in
+            guard let self else { return }
+            self.bleOfflineLiveActivityTask?.cancel()
+            self.bleOfflineLiveActivityTask = nil
+            self.refreshVoBLELiveActivity(force: true, allowGraceBypass: true)
+        }
         central.$state
             .dropFirst()
             .removeDuplicates()
@@ -2252,12 +2258,12 @@ final class AppModel: ObservableObject {
                 switch bleState {
                 case .connecting, .connected, .authenticating, .scanning:
                     // Give brief background relaunches / transient reconnects a short grace window
-                    // (4s background, 2s foreground) so they never flicker, then reliably mark
+                    // (1.8s background, 1.2s foreground) so they never flicker, then reliably mark
                     // Dynamic Island & Lock Screen offline if the link stays disconnected.
                     if self.bleOfflineLiveActivityTask == nil {
-                        let graceSeconds: Double = self.appIsActive ? 2.0 : 4.0
+                        let graceSeconds: Double = self.appIsActive ? 1.2 : 1.8
                         if !self.appIsActive {
-                            self.vobleHub.radio.extendBackgroundWake(seconds: graceSeconds + 2.5)
+                            self.vobleHub.radio.extendBackgroundWake(seconds: graceSeconds + 3.5)
                         }
                         self.bleOfflineLiveActivityTask = Task { @MainActor [weak self] in
                             try? await Task.sleep(for: .seconds(graceSeconds))

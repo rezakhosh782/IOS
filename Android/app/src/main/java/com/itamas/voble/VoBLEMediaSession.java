@@ -48,7 +48,7 @@ public final class VoBLEMediaSession implements Closeable {
     private final java.util.function.Consumer<VoBLEMediaSession> onFailure;
     private VoBLEProtocol.AudioReassembler uplinkReassembler =
             new VoBLEProtocol.AudioReassembler();
-    private final VoBLEAudioQueue uplinkQueue = new VoBLEAudioQueue(4);
+    private final VoBLEAudioQueue uplinkQueue = new VoBLEAudioQueue(3);
     private final Map<Integer, Long> uplinkSequences = new HashMap<>();
     private final AtomicLong downlinkFrames = new AtomicLong();
     private final AtomicLong uplinkFrames = new AtomicLong();
@@ -164,6 +164,7 @@ public final class VoBLEMediaSession implements Closeable {
     }
 
     private void pumpDownlink() {
+        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO); } catch (Throwable ignored) { }
         long sequence = 0;
         long timestamp = 0;
         try {
@@ -186,10 +187,10 @@ public final class VoBLEMediaSession implements Closeable {
                 VoBLEProtocol.AudioPacket packet = new VoBLEProtocol.AudioPacket(
                         flags, VoBLEProtocol.CODEC_G711_MULAW, 1, current, timestamp,
                         encrypted.payload(), encrypted.authenticationTag());
-                long deadline = System.nanoTime() + 100_000_000L;
+                long deadline = System.nanoTime() + 25_000_000L;
                 boolean accepted = false;
                 while (running && System.nanoTime() < deadline && !(accepted = downlink.offer(packet))) {
-                    Thread.sleep(5);
+                    Thread.sleep(2);
                 }
                 if (accepted) {
                     downlinkFrames.incrementAndGet();
@@ -210,6 +211,7 @@ public final class VoBLEMediaSession implements Closeable {
     }
 
     private void pumpUplink() {
+        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO); } catch (Throwable ignored) { }
         try {
             while (running) {
                 VoBLEAudioQueue.Frame entry = uplinkQueue.pollWait(50);

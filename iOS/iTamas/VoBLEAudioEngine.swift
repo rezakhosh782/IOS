@@ -27,8 +27,12 @@ final class VoBLEAudioEngine: ObservableObject {
     private var captureSink: AVAudioSinkNode?
     private var encoder: VoicePCMEncoder?
     private var playbackTask: Task<Void, Never>?
+    private var startRetryTask: Task<Void, Never>?
+    private var startRetryCount = 0
+    private var configChangeObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
     private var playbackGeneration = UUID()
-    private var playbackQueue = PlaybackQueueTracker(maximumFrames: 480)
+    private var playbackQueue = PlaybackQueueTracker(maximumFrames: 320)
     private var pendingCapture = Data()
     private var muted = false
     private(set) var receiveOnly = false
@@ -78,6 +82,26 @@ final class VoBLEAudioEngine: ObservableObject {
         self.installInputTap = installInputTap ?? {
             try CallAudioGraph.installCapture($0, format: $1, block: $2)
         }
+        self.transport.onPlaybackReady = { [weak self] in
+            self?.fillPlaybackQueue()
+        }
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            let rawType = (notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) ?? 0
+            guard rawType == AVAudioSession.InterruptionType.ended.rawValue else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.gate.canStart else { return }
+                self.restartEngineIfNeeded(reason: "interruption_ended")
+            }
+        }
+    }
+
+    deinit {
+        if let configChangeObserver { NotificationCenter.default.removeObserver(configChangeObserver) }
+        if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
     }
 
     func setMediaReady(_ ready: Bool) {
@@ -117,8 +141,25 @@ final class VoBLEAudioEngine: ObservableObject {
 
     private func updateRunningState() {
         if gate.canStart {
-            if !running { startEngine() }
-        } else if running { stopEngine() }
+            if !running {
+                startRetryCount = 0
+                startEngine()
+            }
+        } else {
+            startRetryTask?.cancel(); startRetryTask = nil
+            startRetryCount = 0
+            if running { stopEngine() }
+        }
+    }
+
+    private func restartEngineIfNeeded(reason: String) {
+        guard gate.canStart else { return }
+        stopEngine()
+        startRetryCount = 0
+        Task { await AgentVerboseTraceRecorder.shared.recordEvent(source: "ios", category: "voble",
+            phase: "engine_restart", title: "Restarting Bluetooth voice engine",
+            fields: ["reason": reason]) }
+        startEngine()
     }
 
     private func startEngine() {
@@ -194,6 +235,21 @@ final class VoBLEAudioEngine: ObservableObject {
             try engine.start()
             player.play()
             self.engine = engine; self.player = player; self.encoder = encoder
+            if let oldObserver = configChangeObserver {
+                NotificationCenter.default.removeObserver(oldObserver)
+            }
+            configChangeObserver = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange,
+                object: engine,
+                queue: .main
+            ) { [weak self, weak engine] _ in
+                Task { @MainActor [weak self, weak engine] in
+                    guard let self, let engine, self.engine === engine, self.gate.canStart else { return }
+                    self.restartEngineIfNeeded(reason: "config_change")
+                }
+            }
+            startRetryTask?.cancel(); startRetryTask = nil
+            startRetryCount = 0
             playbackGeneration = UUID()
             playbackQueue.reset()
             running = true; errorMessage = nil
@@ -251,7 +307,20 @@ final class VoBLEAudioEngine: ObservableObject {
             Task { await AgentVerboseTraceRecorder.shared.recordEvent(source: "ios", category: "voble",
                 phase: "engine_failed", title: "Bluetooth Voice Engine Start Failed",
                 fields: ["error_domain": (error as NSError).domain,
-                         "error_code": String((error as NSError).code)], isFailure: true) }
+                         "error_code": String((error as NSError).code),
+                         "attempt": String(startRetryCount + 1)], isFailure: true) }
+            if gate.canStart, startRetryCount < 3 {
+                let attempt = startRetryCount
+                startRetryCount += 1
+                let delayMs = attempt == 0 ? 150 : (attempt == 1 ? 350 : 700)
+                startRetryTask?.cancel()
+                startRetryTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(delayMs))
+                    guard !Task.isCancelled, let self, self.gate.canStart, !self.running else { return }
+                    self.startRetryTask = nil
+                    self.startEngine()
+                }
+            }
 #if DEBUG
             print(String(describing: "[iTamas VoBLE Audio] start_failed \(error.localizedDescription)").replacingOccurrences(of: "[\\x{2E80}-\\x{9FFF}\\x{F900}-\\x{FAFF}\\x{20000}-\\x{323AF}]+", with: "[external text]", options: .regularExpression))
 #endif
@@ -271,6 +340,11 @@ final class VoBLEAudioEngine: ObservableObject {
     }
 
     private func fillPlaybackQueue() {
+        guard running else { return }
+        if engine?.isRunning != true {
+            restartEngineIfNeeded(reason: "engine_not_running")
+            return
+        }
         while running, playbackQueue.scheduledFrames < playbackQueue.maximumFrames {
             guard let frame = transport.dequeuePlayback() else { return }
             schedulePlayback(frame)
@@ -334,6 +408,10 @@ final class VoBLEAudioEngine: ObservableObject {
         if running { print(String(describing: "[iTamas VoBLE Audio] stopped").replacingOccurrences(of: "[\\x{2E80}-\\x{9FFF}\\x{F900}-\\x{FAFF}\\x{20000}-\\x{323AF}]+", with: "[external text]", options: .regularExpression)) }
 #endif
         playbackTask?.cancel(); playbackTask = nil
+        if let observer = configChangeObserver {
+            NotificationCenter.default.removeObserver(observer)
+            configChangeObserver = nil
+        }
         playbackGeneration = UUID()
         playbackQueue.reset()
         pendingCapture.removeAll(keepingCapacity: true)

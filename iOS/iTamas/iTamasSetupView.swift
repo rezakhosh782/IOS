@@ -781,11 +781,19 @@ struct iTamasSettingsView: View {
 
     private var settingsLogoItem: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Image(colorScheme == .dark ? "iTamasHeaderLogoOnLight" : "iTamasHeaderLogoOnDark")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 116, height: 22)
-                .accessibilityHidden(true)
+            HStack(spacing: 5) {
+                Image("iTamasHeaderAppIcon")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 22, height: 22)
+                    .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                Image(colorScheme == .dark ? "iTamasHeaderLogoOnLight" : "iTamasHeaderLogoOnDark")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 100, height: 18)
+            }
+            .environment(\.layoutDirection, .leftToRight)
+            .accessibilityHidden(true)
         }
     }
 

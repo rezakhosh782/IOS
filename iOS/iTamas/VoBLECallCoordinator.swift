@@ -14,10 +14,12 @@ protocol VoBLECallControlling: AnyObject {
               number: String, simAccount: String?) async throws -> VoBLEControlResponse
     func mediaKey(callID: String, generation: UInt64) throws -> Data
     func synchronizeCallGeneration() async throws -> UInt64
+    func ensureAudioSubscribed()
 }
 
 extension VoBLECallControlling {
     func synchronizeCallGeneration() async throws -> UInt64 { 0 }
+    func ensureAudioSubscribed() {}
     func send(command: String, callID: String, generation: UInt64,
               number: String, simAccount: String?) async throws -> VoBLEControlResponse {
         try await send(command: command, callID: callID, generation: generation, number: number)
@@ -442,6 +444,7 @@ final class VoBLECallCoordinator {
             }
             // Permission prompts can yield while CallKit activates its session.
             audio.setCallKitAudioActive(audioSessionContext().active)
+            central.ensureAudioSubscribed()
             let response = try await central.send(
                 command: receiveOnly ? "start_early_media" : "start_media", callID: identity.callID,
                 generation: identity.generation, number: receiveOnly ? nonce : "")

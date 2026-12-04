@@ -45,22 +45,163 @@ enum SMSVerificationCodeClipboard {
 }
 
 enum SMSVerificationCodeExtractor {
-    static func extract(from text: String) -> String? {
-        let patterns = [
-            "(?:\u{9a8c}\u{8bc1}\u{7801}|\u{6821}\u{9a8c}\u{7801}|\u{52a8}\u{6001}\u{7801}|\u{786e}\u{8ba4}\u{7801}|verification code|security code|code|otp)[^0-9]{0,24}([0-9]{4,8})",
-            "(?<![0-9])([0-9]{4,8})(?![0-9])",
+    private static let strongKeyword = #"(?:رمز\s*(?:دوم\s*)?(?:پویا|یک\s*بار\s*مصرف|موقت|ورود|ت[اأ]یید|احراز|امنیتی|اینترنتی)|کد\s*(?:ت[اأ]یید|ورود|فعال\s*سازی|امنیتی|احراز(?:\s*هویت)?|اعتبار\s*سنجی|یک\s*بار\s*مصرف|موقت|پویا|ثبت\s*نام|تغییر\s*رمز|دسترسی|محرمانه)|گذرواژه\s*(?:موقت|یک\s*بار\s*مصرف|پویا)|پین\s*کد|verification\s*code|security\s*code|confirmation\s*code|confirm\s*code|check\s*code|dynamic\s*code|login\s*code|log[- ]in\s*code|sign[- ]?in\s*code|auth(?:entication)?\s*code|access\s*code|activation\s*code|recovery\s*code|reset\s*code|passcode|one[- ]?time\s*(?:code|password|passcode|pin)|(?<![A-Za-z])otp(?![A-Za-z])|(?<![A-Za-z])2fa(?![A-Za-z])|(?<![A-Za-z])captcha(?![A-Za-z])|验证码|校验码|动态码|确认码)"#
+    private static let genericKeyword = #"(?:(?<![A-Za-z])code(?![A-Za-z])|(?<![\u0600-\u06FF])(?:کد|رمز)(?![\u0600-\u06FF]))"#
+
+    private static let gapExcludeRegex = try? NSRegularExpression(
+        pattern: #"order|tracking|waybill|logistics|invoice|receipt|promo|coupon|discount|voucher|postal|zip|balance|amount|card|barcode|پیگیری|رهگیری|مرسوله|سفارش|تخفیف|هدیه|معرف|دعوت|پستی|ملی|قبض|کالا|اشتراک|شعبه|خطا|کارت|حساب|شبا|مانده|موجودی|مبلغ|واریز|برداشت|تومان|ریال|قیمت"#,
+        options: [.caseInsensitive]
+    )
+    private static let genericPreExcludeRegex = try? NSRegularExpression(
+        pattern: #"(?:(?<![A-Za-z])(?:zip|postal|area|country|promo|discount|coupon|voucher|referral|invite|order|tracking|waybill|logistics|parcel|shipment|bar|qr|error|status|branch|swift|iban|color|source|short|ussd|dial|pickup|claim|product|item|gift)(?![A-Za-z])|سفارش|مرسوله|پیگیری|رهگیری|تخفیف|پستی|ملی|قبض|کارت|حساب|واریز|برداشت|کسر|مانده|موجودی|مبلغ|فاکتور|رسید|آگهی|شعبه)"#,
+        options: [.caseInsensitive]
+    )
+    private static let genericPostExcludeRegex = try? NSRegularExpression(
+        pattern: #"^\s*(?:for\s+order|of\s+order|order|tracking|waybill|logistics|discount|promo|coupon|postal|zip|پیگیری|رهگیری|مرسوله|سفارش|پستی|ملی|اشتراک|قبض|کالا|تخفیف|هدیه|معرف|دعوت|شعبه|خطا|بانکی|کاربری|اقتصادی|سازمانی|شناسایی|پرسنلی|کارت|حساب|شبا|ثابت|تحویل|پیک|آدرس|شماره)"#,
+        options: [.caseInsensitive]
+    )
+    private static let trailingUnitRegex = try? NSRegularExpression(
+        pattern: #"^[ \t]*(?:ریال|تومان|تومن|هزار|میلیون|میلیارد|دقیقه|ثانیه|ساعت|روز|ماه|سال|درصد|%|(?:rial|toman|irr|usd|eur|gbp|min(?:ute)?s?|sec(?:ond)?s?|hours?|hrs?|days?)(?![A-Za-z]))"#,
+        options: [.caseInsensitive]
+    )
+
+    private struct PatternSpec {
+        let regex: NSRegularExpression
+        let keywordGroup: Int
+        let gapGroup: Int
+        let codeGroup: Int
+        let isGeneric: Bool
+    }
+
+    private static let specs: [PatternSpec] = {
+        let raw: [(String, Int, Int, Int, Bool)] = [
+            ("(" + strongKeyword + #")([^0-9
+]{0,24}(?:?
+[^0-9
+]{0,12})?)([0-9]{4,8})"#, 1, 2, 3, false),
+            (#"([0-9]{4,8})([^0-9
+]{0,24})("# + strongKeyword + ")", 3, 2, 1, false),
+            ("(" + genericKeyword + #")([^0-9
+]{0,18}(?:?
+[^0-9
+]{0,8})?)([0-9]{4,8})"#, 1, 2, 3, true),
+            (#"([0-9]{4,8})([^0-9
+]{0,16})("# + genericKeyword + ")", 3, 2, 1, true),
         ]
-        for pattern in patterns {
-            guard let expression = try? NSRegularExpression(
-                pattern: pattern, options: [.caseInsensitive]
-            ) else { continue }
-            let range = NSRange(text.startIndex..<text.endIndex, in: text)
-            if let match = expression.firstMatch(in: text, options: [], range: range),
-               let codeRange = Range(match.range(at: 1), in: text) {
-                return String(text[codeRange])
+        return raw.compactMap { pattern, kwG, gapG, codeG, isGen in
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+            return PatternSpec(regex: regex, keywordGroup: kwG, gapGroup: gapG, codeGroup: codeG, isGeneric: isGen)
+        }
+    }()
+
+    /// 1-to-1 UTF-16 normalization so every NSRange in the normalized string maps
+    /// identically to the original SMS string (preserving emoji/Unicode offsets).
+    private static func normalizeUTF16Preserving(_ text: String) -> String {
+        var units: [UInt16] = []
+        units.reserveCapacity(text.utf16.count)
+        for u in text.utf16 {
+            if u >= 0x06F0 && u <= 0x06F9 {
+                units.append(0x0030 + (u - 0x06F0))
+            } else if u >= 0x0660 && u <= 0x0669 {
+                units.append(0x0030 + (u - 0x0660))
+            } else if u == 0x064A {
+                units.append(0x06CC)
+            } else if u == 0x0643 {
+                units.append(0x06A9)
+            } else if u == 0x200C {
+                units.append(0x0020)
+            } else {
+                units.append(u)
+            }
+        }
+        return String(utf16CodeUnits: units, count: units.count)
+    }
+
+    private static func isAsciiDigit(_ u: UInt16) -> Bool { u >= 0x0030 && u <= 0x0039 }
+    private static func isSpace(_ u: UInt16) -> Bool { u == 0x0020 || u == 0x0009 || u == 0x000A || u == 0x000D }
+
+    private static func isValidCandidate(_ nsNorm: NSString, range: NSRange) -> Bool {
+        let len = range.length
+        guard len >= 4 && len <= 8 else { return false }
+        let start = range.location
+        let end = start + len
+        let total = nsNorm.length
+        if start > 0 {
+            let prev = nsNorm.character(at: start - 1)
+            if isAsciiDigit(prev) || prev == 0x002E || prev == 0x002C || prev == 0x002F || prev == 0x002A {
+                return false
+            }
+            if (prev == 0x002D || prev == 0x003A) && start >= 2 && isAsciiDigit(nsNorm.character(at: start - 2)) {
+                return false
+            }
+        }
+        if end < total {
+            let nxt = nsNorm.character(at: end)
+            if isAsciiDigit(nxt) || nxt == 0x002A { return false }
+            if (nxt == 0x002E || nxt == 0x002C || nxt == 0x002F || nxt == 0x003A || nxt == 0x002D)
+                && end + 1 < total && isAsciiDigit(nsNorm.character(at: end + 1)) {
+                return false
+            }
+        }
+        var tokStart = start
+        while tokStart > 0 && !isSpace(nsNorm.character(at: tokStart - 1)) { tokStart -= 1 }
+        var tokEnd = end
+        while tokEnd < total && !isSpace(nsNorm.character(at: tokEnd)) { tokEnd += 1 }
+        let token = nsNorm.substring(with: NSRange(location: tokStart, length: tokEnd - tokStart)).lowercased()
+        if token.contains("http://") || token.contains("https://") || token.contains("www.") {
+            return false
+        }
+        let tailRange = NSRange(location: end, length: min(24, total - end))
+        if let trailingUnitRegex,
+           trailingUnitRegex.firstMatch(in: nsNorm as String, options: [], range: tailRange) != nil {
+            return false
+        }
+        return true
+    }
+
+    static func match(in text: String) -> (code: String, range: NSRange)? {
+        guard !text.isEmpty else { return nil }
+        let norm = normalizeUTF16Preserving(text)
+        let nsNorm = norm as NSString
+        let full = NSRange(location: 0, length: nsNorm.length)
+        for spec in specs {
+            for result in spec.regex.matches(in: norm, options: [], range: full) {
+                let codeRange = result.range(at: spec.codeGroup)
+                let gapRange = result.range(at: spec.gapGroup)
+                guard codeRange.location != NSNotFound,
+                      gapRange.location != NSNotFound,
+                      isValidCandidate(nsNorm, range: codeRange) else { continue }
+                if let gapExcludeRegex,
+                   gapExcludeRegex.firstMatch(in: norm, options: [], range: gapRange) != nil {
+                    continue
+                }
+                if spec.isGeneric {
+                    let kwRange = result.range(at: spec.keywordGroup)
+                    var lineStart = kwRange.location
+                    while lineStart > 0 && nsNorm.character(at: lineStart - 1) != 0x000A {
+                        lineStart -= 1
+                    }
+                    let preStart = max(lineStart, kwRange.location - 24)
+                    let preRange = NSRange(location: preStart, length: kwRange.location - preStart)
+                    if let genericPreExcludeRegex,
+                       genericPreExcludeRegex.firstMatch(in: norm, options: [], range: preRange) != nil {
+                        continue
+                    }
+                    let kwEnd = kwRange.location + kwRange.length
+                    let postRange = NSRange(location: kwEnd, length: min(24, nsNorm.length - kwEnd))
+                    if let genericPostExcludeRegex,
+                       genericPostExcludeRegex.firstMatch(in: norm, options: [], range: postRange) != nil {
+                        continue
+                    }
+                }
+                return (nsNorm.substring(with: codeRange), codeRange)
             }
         }
         return nil
+    }
+
+    static func extract(from text: String) -> String? {
+        match(in: text)?.code
     }
 }
 

@@ -481,21 +481,7 @@ enum SMSCodeHighlight {
         return (attributed, match.code)
     }
     static func match(in text: String) -> (code: String, range: NSRange)? {
-        let keyword = #"(?:Verification code|Check Code|Dynamic Code|Confirmation code|verification\s+code|security\s+code|one[- ]time(?:\s+(?:code|password))?|(?<![A-Za-z])otp(?![A-Za-z])|(?<![A-Za-z])code(?![A-Za-z]))"#
-        let patterns = [keyword + #"([^0-9\r\n]{0,24})(?<![0-9])([0-9]{4,8})(?![0-9])"#,
-                        #"(?<![0-9])([0-9]{4,8})(?![0-9])([^0-9\r\n]{0,16})"# + keyword]
-        let full = NSRange(text.startIndex..., in: text)
-        for (index, pattern) in patterns.enumerated() {
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
-            for match in regex.matches(in: text, range: full) {
-                let codeRange = match.range(at: index == 0 ? 2 : 1)
-                let gapRange = match.range(at: index == 0 ? 1 : 2)
-                guard let code = Range(codeRange, in: text), let gap = Range(gapRange, in: text),
-                      text[gap].range(of: #"Order|Logistics|Waybill|order|tracking"#, options: [.regularExpression, .caseInsensitive]) == nil else { continue }
-                return (String(text[code]), codeRange)
-            }
-        }
-        return nil
+        SMSVerificationCodeExtractor.match(in: text)
     }
 }
 

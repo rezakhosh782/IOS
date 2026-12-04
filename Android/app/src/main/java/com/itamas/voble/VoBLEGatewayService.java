@@ -860,7 +860,7 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                     .put("radio_slots", SimSlotJson.radioSlots(this));
             String fingerprint = metricsFingerprint(metrics, battery);
             long now = android.os.SystemClock.elapsedRealtime();
-            if (fingerprint.equals(lastPushedMetrics) && now - lastPushedMetricsAt < 55_000L) return;
+            if (fingerprint.equals(lastPushedMetrics) && now - lastPushedMetricsAt < 35_000L) return;
             lastPushedMetrics = fingerprint;
             lastPushedMetricsAt = now;
             sendControl(target.deviceId, target.sessionId, "", 0, "metrics_update", metrics);
@@ -887,14 +887,11 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
             for (int i = 0; i < slots.length(); i++) {
                 JSONObject s = slots.optJSONObject(i);
                 if (s == null) continue;
-                int dbm = s.optInt("signal_dbm", 0);
-                int dbmBucket = dbm < 0 ? (dbm / 6) : 0;
                 sb.append(s.optInt("slot_index", i)).append(',')
                   .append(s.optString("carrier_name", "")).append(',')
                   .append(s.optInt("signal_level", -1)).append(',')
                   .append(s.optString("network_mode", "")).append(',')
-                  .append(s.optBoolean("default_data", false)).append(',')
-                  .append(dbmBucket).append(';');
+                  .append(s.optBoolean("default_data", false)).append(';');
             }
         }
         return sb.toString();

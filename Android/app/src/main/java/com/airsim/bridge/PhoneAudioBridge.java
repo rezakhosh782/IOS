@@ -602,8 +602,10 @@ public final class PhoneAudioBridge {
                     emit(started, "direct_audio_close_error", Map.of("error_class", error.getClass().getName()));
                 }
             };
-            Thread downlink = new Thread(() -> captureDownlink(endpoints.record, false,
-                    client, stats, running, stop, receiveOnly, true), "itamas-pstn-downlink");
+            Thread downlink = new Thread(() -> {
+                try { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO); } catch (Throwable ignored) { }
+                captureDownlink(endpoints.record, false, client, stats, running, stop, receiveOnly, true);
+            }, "itamas-pstn-downlink");
             Thread uplink = receiveOnly
                     ? new Thread(() -> {
                         try {
@@ -612,8 +614,11 @@ public final class PhoneAudioBridge {
                         } catch (IOException ignored) { }
                         finally { stop.run(); }
                     }, "itamas-pstn-early-disconnect")
-                    : new Thread(() -> playUplink(endpoints.track, PlaybackRoute.PSTN_REDIRECTION,
-                            false, false, client, started, stats, running, stop), "itamas-pstn-uplink");
+                    : new Thread(() -> {
+                        try { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO); } catch (Throwable ignored) { }
+                        playUplink(endpoints.track, PlaybackRoute.PSTN_REDIRECTION,
+                                false, false, client, started, stats, running, stop);
+                    }, "itamas-pstn-uplink");
             Thread reporter = new Thread(() -> reportStats(started, stats, running), "itamas-pstn-stats");
             try {
                 downlink.start(); uplink.start(); reporter.start();

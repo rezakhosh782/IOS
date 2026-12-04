@@ -176,9 +176,9 @@ final class PstnAudioEndpoints implements AutoCloseable {
             // Always use explicit Builders with ShellAudioContext + CALL_REDIRECT_PSTN (iTell openRedirection).
             // AudioManager's convenience getCallDownlinkExtractionAudioRecord() lacks this shell Context in
             // app_process and can return an initialized AudioRecord that fails at startRecording().
-            int recordBuffer = recommendedBuffer(
+            int recordBuffer = recommendedRecordBuffer(
                     AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
-                            AudioFormat.ENCODING_PCM_16BIT), SAMPLE_RATE);
+                            AudioFormat.ENCODING_PCM_16BIT));
             int trackBuffer = recommendedTrackBuffer(
                     AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO,
                             AudioFormat.ENCODING_PCM_16BIT));
@@ -206,6 +206,10 @@ final class PstnAudioEndpoints implements AutoCloseable {
                     .setAudioFormat(outputFormat)
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .setBufferSizeInBytes(trackBuffer);
+            if (Build.VERSION.SDK_INT >= 26) {
+                try { trackBuilder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY); }
+                catch (RuntimeException ignored) { }
+            }
             setBuilderContext(trackBuilder, context);
             invoke(trackBuilder, "setCallRedirectionMode",
                     new Class<?>[] {int.class}, CALL_REDIRECT_PSTN);
@@ -279,9 +283,14 @@ final class PstnAudioEndpoints implements AutoCloseable {
         return Math.max(minBuffer, Math.max(BridgeProtocol.FRAME_BYTES * 10, sampleRate / 50 * 8));
     }
 
-    /** Low-latency uplink injection buffer (~60 ms or HAL minimum) to keep iPhone->peer voice snappy. */
+    /** Low-latency downlink capture buffer (~80 ms or HAL minimum) to cut peer->iPhone delay. */
+    private static int recommendedRecordBuffer(int minBuffer) {
+        return Math.max(minBuffer, BridgeProtocol.FRAME_BYTES * 4);
+    }
+
+    /** Low-latency uplink injection buffer (~40 ms or HAL minimum) to keep iPhone->peer voice snappy. */
     private static int recommendedTrackBuffer(int minBuffer) {
-        return Math.max(minBuffer, BridgeProtocol.FRAME_BYTES * 3);
+        return Math.max(minBuffer, BridgeProtocol.FRAME_BYTES * 2);
     }
 
     private static AudioFormat format(int channels) {

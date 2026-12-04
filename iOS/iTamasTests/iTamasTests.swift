@@ -3607,6 +3607,12 @@ final class iTamasTests: XCTestCase {
         XCTAssertEqual(SMSVerificationCodeExtractor.extract(from: "Verification code is 123456, valid in 5 minutes"), "123456")
         XCTAssertEqual(SMSVerificationCodeExtractor.extract(from: "Your verification code: 9876"), "9876")
         XCTAssertEqual(SMSVerificationCodeExtractor.extract(from: "Your code is 4321"), "4321")
+        XCTAssertEqual(SMSVerificationCodeExtractor.extract(from: "بانک ملت\nرمز پویا: ۴۸۲۹۱۰\nمبلغ: ۵۰۰,۰۰۰ ریال"), "482910")
+        XCTAssertEqual(SMSVerificationCodeExtractor.extract(from: "دیجی‌کالا\nکد تایید شما:\n۶۲۹۴۱"), "62941")
+        XCTAssertNil(SMSVerificationCodeExtractor.extract(from: "واریز مبلغ 250000 تومان به حساب 12345678 انجام شد."))
+        XCTAssertNil(SMSVerificationCodeExtractor.extract(from: "سفارش شما با کد پیگیری 849201 ثبت شد."))
+        XCTAssertNil(SMSVerificationCodeExtractor.extract(from: "با کد تخفیف 1405 از 50 درصد تخفیف بهره‌مند شوید!"))
+        XCTAssertNil(SMSVerificationCodeExtractor.extract(from: "Order No. 123456"))
     }
 
     func testVoWLANModeUsesCallKit() {

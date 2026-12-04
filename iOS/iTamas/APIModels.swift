@@ -274,7 +274,7 @@ struct AndroidHotspotCommandResult: Decodable, Sendable {
     let password: String?
 }
 
-struct AndroidAgentMetadata: Decodable, Equatable, Sendable {
+struct AndroidAgentMetadata: Codable, Equatable, Sendable {
     var airplaneMode: Bool? = nil
     var hotspotEnabled: Bool? = nil
     var mobileDataEnabled: Bool? = nil
