@@ -423,6 +423,21 @@ final class AudioSessionController: ObservableObject {
     func callKitDidActivate() {
         sessionActivationManagedByCallKit = true
         retryRequestedSpeakerRoute()
+        resumeCallToneIfInterrupted()
+    }
+
+    /// Re-starts a looping call tone (such as outgoing ringback) if CallKit session activation
+    /// or an audio route change paused the underlying AVAudioPlayer while still dialing.
+    func resumeCallToneIfInterrupted() {
+        guard !active, let tone = currentCallTone else { return }
+        switch tone {
+        case .outgoingWaiting, .incoming:
+            if !toneOutput.isPlaying {
+                playCallTone(tone, looping: true)
+            }
+        case .outgoingEnded, .preview:
+            break
+        }
     }
 
     func setMuted(_ muted: Bool) {
@@ -732,6 +747,7 @@ final class AudioSessionController: ObservableObject {
 
     private func handleRouteChange(_ notification: Notification) {
         refreshRouteDescription()
+        resumeCallToneIfInterrupted()
         guard speakerRouteRetryTask == nil else { return }
         requestedSpeakerOverride = SpeakerRoutePolicy.requestedSpeakerAfterSystemRouteChange(
             requestedSpeaker: requestedSpeakerOverride,
@@ -761,12 +777,27 @@ final class AudioSessionController: ObservableObject {
 
         buffer.frameLength = AVAudioFrameCount(frames)
         if !recordedFirstDownlink {
-            recordedFirstDownlink = true
-            if receiveOnly {
-                stopCallTone(deactivateSession: false)
-                hasReceivedEarlyMedia = true
+            let audible: Bool = !receiveOnly || pcm.withUnsafeBytes { raw in
+                let bytes = raw.bindMemory(to: UInt8.self)
+                var loud = 0
+                for idx in 0 ..< frames {
+                    let bits = UInt16(bytes[idx * 2]) | (UInt16(bytes[idx * 2 + 1]) << 8)
+                    let sample = Int(Int16(bitPattern: bits))
+                    if sample >= 120 || sample <= -120 {
+                        loud += 1
+                        if loud >= 8 { return true }
+                    }
+                }
+                return false
             }
-            recordStartup("first_downlink")
+            if audible {
+                recordedFirstDownlink = true
+                if receiveOnly {
+                    stopCallTone(deactivateSession: false)
+                    hasReceivedEarlyMedia = true
+                }
+                recordStartup("first_downlink")
+            }
         }
         pcm.withUnsafeBytes { rawBuffer in
             let bytes = rawBuffer.bindMemory(to: UInt8.self)
@@ -853,7 +884,8 @@ private enum CallTone: Equatable {
 
     var volume: Float {
         switch self {
-        case .outgoingWaiting, .outgoingEnded: return 0.55
+        case .outgoingWaiting: return 0.72
+        case .outgoingEnded: return 0.55
         case .incoming, .preview: return 0.85
         }
     }
@@ -909,10 +941,10 @@ private enum SynthesizedCallTone {
                     .silence(0.08), Segment(frequencies: [440], duration: 0.2, amplitude: 0.3)]
         }
         if case .outgoingWaiting = tone {
-            // 425 Hz, 1 second ring 4 seconds stop, close to the common domestic call waiting rhythm.
+            // Continuous crisp ringback cadence (425 Hz, 1.0s tone / 2.5s pause) looping until answered.
             return [
-                Segment(frequencies: [425], duration: 1.0, amplitude: 0.34),
-                .silence(4.0),
+                Segment(frequencies: [425], duration: 1.0, amplitude: 0.48),
+                .silence(2.5),
             ]
         }
 

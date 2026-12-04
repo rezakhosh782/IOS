@@ -673,7 +673,7 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                         .put("radio_slots", SimSlotJson.radioSlots(this)).toString());
             } else if ("start_media".equals(action) || "start_early_media".equals(action)) {
                 result = calls.executeOnce(request, true,
-                        ignored -> startMedia(deviceId, identity, envelope));
+                        ignored -> startMedia(deviceId, identity, envelope, body));
             } else if ("stop_media".equals(action)) {
                 result = calls.executeOnce(request, true, ignored -> {
                     if (!calls.ownsCall(envelope.callId(), envelope.generation())) {
@@ -1096,7 +1096,7 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
     }
 
     private VoBLECallController.Result startMedia(
-            String deviceId, String peerIdentity, VoBLEProtocol.ControlEnvelope envelope) {
+            String deviceId, String peerIdentity, VoBLEProtocol.ControlEnvelope envelope, JSONObject body) {
         if (!calls.ownsCall(envelope.callId(), envelope.generation())) {
             return VoBLECallController.Result.failure("call_mismatch");
         }
@@ -1124,17 +1124,15 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                     peerIdentity, envelope.sessionId(), envelope.callId(), envelope.generation());
             byte[] mediaKey = keys.media();
             if (early) {
-                String nonce = new JSONObject(new String(envelope.ciphertext(), StandardCharsets.UTF_8)).optString("number");
+                String nonce = body != null ? body.optString("number", "") : "";
                 byte[] derived = VoBLEMediaSession.earlyMediaKey(mediaKey, nonce);
                 Arrays.fill(mediaKey, (byte) 0);
                 mediaKey = derived;
             }
             try {
                 stopMedia("", 0);
-                boolean batchAudio = new JSONObject(new String(envelope.ciphertext(), StandardCharsets.UTF_8))
-                        .optBoolean("audio_notification_batch_v1", false);
-                boolean earlyKeepalive = early && new JSONObject(new String(envelope.ciphertext(), StandardCharsets.UTF_8))
-                        .optBoolean("early_media_keepalive_v1", false);
+                boolean batchAudio = body != null && body.optBoolean("audio_notification_batch_v1", false);
+                boolean earlyKeepalive = early && body != null && body.optBoolean("early_media_keepalive_v1", false);
                 gatt.setAudioBatching(deviceId, batchAudio);
                 BridgeLog.info("voble_media_transport receive_only=" + early
                         + " notification_batch=" + batchAudio

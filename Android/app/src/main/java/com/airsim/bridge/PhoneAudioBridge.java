@@ -603,9 +603,17 @@ public final class PhoneAudioBridge {
                 }
             };
             Thread downlink = new Thread(() -> captureDownlink(endpoints.record, false,
-                    client, stats, running, stop, false, true), "itamas-pstn-downlink");
-            Thread uplink = new Thread(() -> playUplink(endpoints.track, PlaybackRoute.PSTN_REDIRECTION,
-                    false, false, client, started, stats, running, stop), "itamas-pstn-uplink");
+                    client, stats, running, stop, receiveOnly, true), "itamas-pstn-downlink");
+            Thread uplink = receiveOnly
+                    ? new Thread(() -> {
+                        try {
+                            client.setSoTimeout(0);
+                            while (running.get() && client.getInputStream().read() >= 0) { }
+                        } catch (IOException ignored) { }
+                        finally { stop.run(); }
+                    }, "itamas-pstn-early-disconnect")
+                    : new Thread(() -> playUplink(endpoints.track, PlaybackRoute.PSTN_REDIRECTION,
+                            false, false, client, started, stats, running, stop), "itamas-pstn-uplink");
             Thread reporter = new Thread(() -> reportStats(started, stats, running), "itamas-pstn-stats");
             try {
                 downlink.start(); uplink.start(); reporter.start();
@@ -686,9 +694,12 @@ public final class PhoneAudioBridge {
     }
 
     static boolean hasSignal(byte[] frame, int count) {
-        for (int i=0;i+1<count;i+=2) {
-            int sample=(short)((frame[i]&255)|(frame[i+1]<<8));
-            if(sample>1 || sample<-1) return true;
+        int audible = 0;
+        for (int i = 0; i + 1 < count; i += 2) {
+            int sample = (short) ((frame[i] & 255) | (frame[i + 1] << 8));
+            if (sample >= 96 || sample <= -96) {
+                if (++audible >= 8) return true;
+            }
         }
         return false;
     }

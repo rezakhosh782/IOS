@@ -277,9 +277,27 @@ final class VoBLEAudioEngine: ObservableObject {
         }
     }
 
+    private static func hasAudibleEnergy(_ pcm: Data) -> Bool {
+        let samples = pcm.count / 2
+        guard samples > 0 else { return false }
+        return pcm.withUnsafeBytes { raw in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            var loud = 0
+            for idx in 0..<samples {
+                let bits = UInt16(bytes[idx * 2]) | (UInt16(bytes[idx * 2 + 1]) << 8)
+                let sample = Int(Int16(bitPattern: bits))
+                if sample >= 120 || sample <= -120 {
+                    loud += 1
+                    if loud >= 8 { return true }
+                }
+            }
+            return false
+        }
+    }
+
     private func schedulePlayback(_ frame: VoBLEPlaybackFrame) {
         guard running, let player else { return }
-        if receiveOnly { onEarlyPlayback?() }
+        if receiveOnly, Self.hasAudibleEnergy(frame.pcm) { onEarlyPlayback?() }
         let samples = frame.pcm.count / 2
         guard let format = AVAudioFormat(
             commonFormat: .pcmFormatFloat32, sampleRate: 8_000,

@@ -2083,6 +2083,11 @@ final class AppModel: ObservableObject {
                   calls.mediaPermission(identity), calls.earlyMediaAudible else { return }
             self.audio.stopCallTone(deactivateSession: false)
         }
+        calls.onEarlyMediaEnded = { [weak self] in
+            guard let self, self.callLifecycleSnapshot.state == .connecting,
+                  !self.carrierEarlyMediaAudible else { return }
+            self.updateOwnedPrimaryAlerts(self.remoteCall ?? self.pendingOutgoingCall)
+        }
         calls.onOutgoingIntent = { [weak self, weak central] identity in
             self?.vobleHub.setCallActive(true)
             self?.applyVoBLEState(identity: identity, state: .connecting, agentID: central?.authenticatedIdentity)
@@ -5531,6 +5536,9 @@ extension AppModel: CallKitActionHandling {
         }
         if currentCallTransport == .bluetooth {
             vobleCalls.setCallKitAudioActive(true)
+            if callLifecycleSnapshot.state == .connecting, !carrierEarlyMediaAudible {
+                updateOwnedPrimaryAlerts(remoteCall ?? pendingOutgoingCall)
+            }
             return
         }
         await startCallAudioIfReady()

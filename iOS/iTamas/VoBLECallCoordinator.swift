@@ -138,6 +138,7 @@ final class VoBLECallCoordinator {
     var audioSessionContext: () -> (managedByCallKit: Bool, active: Bool) = { (true, false) }
     var mediaPermission: (VoBLECallIdentity) -> Bool = { _ in true }
     var onEarlyPlayback: (() -> Void)?
+    var onEarlyMediaEnded: (() -> Void)?
     private(set) var earlyMediaAudible = false
     private(set) var earlyMediaUnavailable = false
     private var carrierEarlyMediaEnabled = true
@@ -341,6 +342,7 @@ final class VoBLECallCoordinator {
         earlyDeadlineTask?.cancel(); earlyDeadlineTask = nil
         earlyMediaAudible = false; earlyMediaUnavailable = true
         audio.stop(); media.stop(identity: identity.mediaIdentity)
+        onEarlyMediaEnded?()
     }
 
     private func receive(_ event: VoBLEAndroidEvent) {
@@ -476,7 +478,9 @@ final class VoBLECallCoordinator {
                 // Old agents reject the optional command. Keep waiting for Telecom;
                 // never retry dial, manufacture ACTIVE, or acquire a microphone.
                 audio.stop()
+                earlyMediaAudible = false
                 earlyMediaUnavailable = true
+                onEarlyMediaEnded?()
                 await traceRecorder.recordEvent(source: "APP", category: "voble", phase: "early_media_unavailable",
                     title: "This device does not provide pre-connect operator audio", fields: [:])
                 return

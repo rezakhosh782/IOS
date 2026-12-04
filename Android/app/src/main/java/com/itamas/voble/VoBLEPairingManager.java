@@ -108,6 +108,11 @@ public final class VoBLEPairingManager {
         @Override public byte[] control() { return control.clone(); }
         @Override public byte[] media() { return media.clone(); }
         @Override public byte[] reconnect() { return reconnect.clone(); }
+        public void clear() {
+            Arrays.fill(control, (byte) 0);
+            Arrays.fill(media, (byte) 0);
+            Arrays.fill(reconnect, (byte) 0);
+        }
         @Override public String toString() { return "SessionKeys(redacted)"; }
     }
 
