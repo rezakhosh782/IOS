@@ -240,6 +240,19 @@ struct LiveActivityEntry {
     let id: String
     let state: iTamasCallActivityAttributes.ContentState
     let isRunning: Bool
+    let isStale: Bool
+
+    init(
+        id: String,
+        state: iTamasCallActivityAttributes.ContentState,
+        isRunning: Bool,
+        isStale: Bool = false
+    ) {
+        self.id = id
+        self.state = state
+        self.isRunning = isRunning
+        self.isStale = isStale
+    }
 }
 
 /// Keep the system boundary injectable so restart, duplicate and suspended-update
@@ -322,7 +335,8 @@ final class SystemLiveActivityStore: LiveActivityStore {
         handles = handles.filter { $0.value.activityState != .dismissed }
         return handles.values.map {
             .init(id: $0.id, state: $0.content.state,
-                  isRunning: $0.activityState == .active || $0.activityState == .stale)
+                  isRunning: $0.activityState == .active || $0.activityState == .stale,
+                  isStale: $0.activityState == .stale)
         }
     }
 
@@ -345,10 +359,10 @@ final class SystemLiveActivityStore: LiveActivityStore {
               state.bluetoothOnline == true,
               state.vowlanOnline != true,
               state.cloudOnline != true else { return nil }
-        // Android sends a keepalive every 90s; 240s (~2.6x margin) prevents false offline
-        // flickers during Android Doze or ActivityKit throttling while still auto-marking
-        // Dynamic Island offline if the BLE link dies silently.
-        return now.addingTimeInterval(240)
+        // Android sends a keepalive every 90s; 600s (10 min) prevents false offline
+        // flickers during Android Doze, iOS background suspension, or Recent Apps swipe-away
+        // while AccessorySetupKit + CoreBluetooth keep the BLE link alive.
+        return now.addingTimeInterval(600)
     }
 
     func create(_ state: iTamasCallActivityAttributes.ContentState) throws -> String {
@@ -494,16 +508,18 @@ final class LiveActivityController {
               request.state.bluetoothOnline == true,
               request.state.vowlanOnline != true,
               request.state.cloudOnline != true else { return }
-        guard Date().timeIntervalSince(lastUpdateAt) >= 80.0 else { return }
+        guard Date().timeIntervalSince(lastUpdateAt) >= 60.0 else { return }
         desired = Request(state: request.state, appIsActive: request.appIsActive, force: true)
         revision &+= 1
         needsSync = true
         await drain()
     }
 
-    /// Best-effort synchronous-bounded update when the user swipes the app away from Recent Apps.
-    /// If BLE was connected, shorten staleDate to 20s so an OS background relaunch stays seamless,
-    /// while a permanent user force-quit flips Dynamic Island to Offline in 20s instead of freezing.
+    /// Best-effort synchronous-bounded update when the process is about to terminate.
+    /// With AccessorySetupKit + CoreBluetooth state restoration, iOS keeps the BLE link
+    /// alive and relaunches the app in the background even after swiping away from Recent Apps.
+    /// Preserve the live standby state and refresh staleDate when BLE is ready; only mark
+    /// offline if BLE was already disconnected.
     nonisolated static func prepareForTermination(bluetoothReady: Bool) {
         let active = Activity<iTamasCallActivityAttributes>.activities.filter {
             $0.activityState == .active || $0.activityState == .stale
@@ -514,10 +530,17 @@ final class LiveActivityController {
             for activity in active {
                 let current = activity.content.state
                 guard current.vowlanOnline != true, current.cloudOnline != true else { continue }
-                // On a manual user force-quit from Recent Apps, iOS disables CoreBluetooth
-                // background restoration until the app is reopened. Mark offline immediately
-                // so Dynamic Island never freezes showing a phantom connected state.
-                if current.phase != .offline {
+                if bluetoothReady {
+                    // Keep Dynamic Island & Lock Screen online across background relaunch;
+                    // staleDate (10 min) will automatically flip to offline only if BLE truly dies.
+                    if current.phase == .standby, current.bluetoothOnline == true {
+                        await activity.update(ActivityContent(
+                            state: current,
+                            staleDate: Date().addingTimeInterval(600),
+                            relevanceScore: 75.0
+                        ))
+                    }
+                } else if current.phase != .offline {
                     let offline = iTamasCallActivityAttributes.ContentState(
                         callID: "",
                         number: "",
@@ -594,8 +617,8 @@ final class LiveActivityController {
             if let selected {
                 // Compare actual ActivityKit content, not a cache of our last write:
                 // a remote update or a recovered handle may have changed it.
-                if request.force || selected.state != request.state {
-                    if coalesceUpdates, !request.force {
+                if request.force || selected.isStale || selected.state != request.state {
+                    if coalesceUpdates, !request.force, !selected.isStale {
                         let now = Date()
                         let elapsed = now.timeIntervalSince(lastUpdateAt)
                         let phaseChanged = selected.state.phase != request.state.phase

@@ -628,16 +628,12 @@ public final class ItamasBridgeUserService extends Binder {
                         return "already_wired";
                     }
                 }
-                java.lang.reflect.Method setter = AudioManager.class.getMethod(
-                        "setWiredDeviceConnectionState", int.class, int.class, String.class, String.class);
-                setter.invoke(audio, DEVICE_OUT_WIRED_HEADPHONE, 1, "", VIRTUAL_HEADPHONE_NAME);
+                invokeAudioServiceWiredState(1);
                 virtualHeadphoneActive = true;
                 return "ok";
             } else {
                 if (!virtualHeadphoneActive) return "inactive";
-                java.lang.reflect.Method setter = AudioManager.class.getMethod(
-                        "setWiredDeviceConnectionState", int.class, int.class, String.class, String.class);
-                setter.invoke(audio, DEVICE_OUT_WIRED_HEADPHONE, 0, "", VIRTUAL_HEADPHONE_NAME);
+                invokeAudioServiceWiredState(0);
                 virtualHeadphoneActive = false;
                 return "disconnected";
             }
@@ -649,6 +645,56 @@ public final class ItamasBridgeUserService extends Binder {
             if (!connect) virtualHeadphoneActive = false;
             return "err_" + error.getClass().getSimpleName();
         }
+    }
+
+    /**
+     * Calls IAudioService.setWiredDeviceConnectionState directly with explicit caller="com.android.shell"
+     * so it works inside app_process where AudioManager.mApplicationContext is null.
+     */
+    private void invokeAudioServiceWiredState(int state) throws Exception {
+        Class<?> sm = Class.forName("android.os.ServiceManager");
+        IBinder binder = (IBinder) sm.getMethod("getService", String.class).invoke(null, "audio");
+        if (binder == null) throw new IOException("no_audio_binder");
+        Class<?> stubClass = Class.forName("android.media.IAudioService$Stub");
+        Object service = stubClass.getMethod("asInterface", IBinder.class).invoke(null, binder);
+        if (service == null) throw new IOException("no_audio_service");
+        String caller = Process.myUid() == 0 ? "android" : "com.android.shell";
+
+        // 1. Android 12-15+ signature: setWiredDeviceConnectionState(AudioDeviceAttributes, int state, String caller)
+        for (java.lang.reflect.Method method : service.getClass().getMethods()) {
+            if (!"setWiredDeviceConnectionState".equals(method.getName())) continue;
+            Class<?>[] pts = method.getParameterTypes();
+            if (pts.length == 3 && "android.media.AudioDeviceAttributes".equals(pts[0].getName())
+                    && pts[1] == int.class && pts[2] == String.class) {
+                Object attrs = createWiredHeadphoneAttributes(pts[0]);
+                method.invoke(service, attrs, state, caller);
+                return;
+            }
+        }
+        // 2. Legacy signature: setWiredDeviceConnectionState(int type, int state, String address, String name, String caller)
+        for (java.lang.reflect.Method method : service.getClass().getMethods()) {
+            if (!"setWiredDeviceConnectionState".equals(method.getName())) continue;
+            Class<?>[] pts = method.getParameterTypes();
+            if (pts.length == 5 && pts[0] == int.class && pts[1] == int.class
+                    && pts[2] == String.class && pts[3] == String.class && pts[4] == String.class) {
+                method.invoke(service, DEVICE_OUT_WIRED_HEADPHONE, state, "", VIRTUAL_HEADPHONE_NAME, caller);
+                return;
+            }
+        }
+        throw new NoSuchMethodException("IAudioService.setWiredDeviceConnectionState");
+    }
+
+    private static Object createWiredHeadphoneAttributes(Class<?> attrsClass) throws Exception {
+        // ROLE_OUTPUT = 2, AudioDeviceInfo.TYPE_WIRED_HEADPHONES = 4
+        try {
+            var ctor = attrsClass.getConstructor(int.class, int.class, String.class);
+            return ctor.newInstance(2, android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES, "");
+        } catch (NoSuchMethodException ignored) { }
+        var ctor = attrsClass.getDeclaredConstructor(int.class, int.class, String.class, String.class,
+                java.util.List.class, java.util.List.class);
+        ctor.setAccessible(true);
+        return ctor.newInstance(2, android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES, "",
+                VIRTUAL_HEADPHONE_NAME, java.util.Collections.emptyList(), java.util.Collections.emptyList());
     }
 
     private static boolean isSpeakerOutputActive(AudioManager audio) {
@@ -681,7 +727,8 @@ public final class ItamasBridgeUserService extends Binder {
         AudioManager audio = shellAudioManager();
         return audioOperations.run(() -> "muted="
                 + (audio.isStreamMute(AudioManager.STREAM_VOICE_CALL)
-                    || (callOutputPolicyMute != null && callOutputPolicyMute.applied()))
+                    || (callOutputPolicyMute != null && callOutputPolicyMute.applied())
+                    || virtualHeadphoneActive)
                 + " volume=" + (outputMute != null && outputMute.usesMinimumVolume()
                     ? audibleCallVolume(audio) : audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL))
                 + " mode=" + audio.getMode() + " speaker=" + isSpeakerOutputActive(audio)

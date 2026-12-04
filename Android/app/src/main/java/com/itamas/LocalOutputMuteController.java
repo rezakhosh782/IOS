@@ -119,21 +119,32 @@ final class LocalOutputMuteController {
                     + " volume_verified=true acoustic_check=unavailable";
             }
             // Complete silence: route cellular downlink away from built-in speaker & earpiece
-            // via virtual wired headphone (iTell method), mute STREAM_VOICE_CALL, and zero
-            // AudioSystem per-device volume indices.
+            // via virtual wired headphone (iTell method) and zero OUT_EARPIECE + OUT_SPEAKER indices.
+            // When virtual_hp=ok, keep STREAM_VOICE_CALL unmuted at level 1 on the unconnected
+            // virtual headphone sink so capture-coupled MediaTek HALs deliver full VOICE_DOWNLINK.
             String virtualHp = "unused";
             try { virtualHp = backend.enableVirtualHeadphone(); } catch (Exception ignored) { virtualHp = "err"; }
-            try {
-                boolean alreadyMuted = false;
-                try { alreadyMuted = backend.isMuted(); } catch (Exception ignored) { }
-                int minVol = 0;
-                try { minVol = Math.max(0, backend.minimumVolume()); } catch (Exception ignored) { }
-                if (!alreadyMuted || minVol == 0) {
+            if ("ok".equals(virtualHp)) {
+                try {
+                    int minVol = 1;
+                    try { minVol = Math.max(1, backend.minimumVolume()); } catch (Exception ignored) { }
                     backend.setVolume(minVol);
-                }
-            } catch (Exception ignored) { }
-            try { backend.setMuted(true); } catch (Exception ignored) { }
-            try { backend.applyOutputMute(); } catch (Exception ignored) { }
+                    if (backend.isMuted()) backend.setMuted(false);
+                } catch (Exception ignored) { }
+                try { backend.applyOutputMute(); } catch (Exception ignored) { }
+            } else {
+                try {
+                    boolean alreadyMuted = false;
+                    try { alreadyMuted = backend.isMuted(); } catch (Exception ignored) { }
+                    int minVol = 0;
+                    try { minVol = Math.max(0, backend.minimumVolume()); } catch (Exception ignored) { }
+                    if (!alreadyMuted || minVol == 0) {
+                        backend.setVolume(minVol);
+                    }
+                } catch (Exception ignored) { }
+                try { backend.setMuted(true); } catch (Exception ignored) { }
+                try { backend.applyOutputMute(); } catch (Exception ignored) { }
+            }
             boolean streamMuted = false;
             try { streamMuted = backend.isMuted(); } catch (Exception ignored) { }
             int currentVol = -1;

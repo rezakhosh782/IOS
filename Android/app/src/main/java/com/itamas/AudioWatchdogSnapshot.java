@@ -47,6 +47,6 @@ record AudioWatchdogSnapshot(boolean muted, int volume, int mode, boolean speake
         return minimumVolumePolicy
                 ? minimumVolume >= (requiresUnmutedCapture ? 1 : 0) && volume == minimumVolume
                     && (!requiresUnmutedCapture || !muted)
-                : (muted && volume == 0);
+                : ((muted && volume <= 1) || volume == 0);
     }
 }

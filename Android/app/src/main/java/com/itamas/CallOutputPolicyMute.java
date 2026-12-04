@@ -9,8 +9,9 @@ final class CallOutputPolicyMute {
         void set(int device, int index, boolean muted) throws Exception;
         default void setBestEffort(int device, int index, boolean muted) {}
     }
+    // Only zero built-in earpiece & speaker; NEVER zero OUT_DEFAULT (0x40000000) or
+    // OUT_WIRED_HEADPHONE (0x8), which attenuates VOICE_DOWNLINK capture on MediaTek HALs.
     private static final int[] DEVICES = {1, 2}; // AudioSystem OUT_EARPIECE, OUT_SPEAKER
-    private static final int[] EXTRA_DEVICES = {0x8, 0x400000, 0x40000000}; // OUT_WIRED_HEADPHONE, OUT_SPEAKER_SAFE, OUT_DEFAULT
     private final Api api;
     private int[] previous;
     private boolean previousMuted;
@@ -40,7 +41,6 @@ final class CallOutputPolicyMute {
         applied = false;
         if (previous == null) throw new IOException("call policy snapshot missing");
         for (int device : DEVICES) api.set(device, 0, true);
-        for (int device : EXTRA_DEVICES) api.setBestEffort(device, 0, true);
         for (int device : DEVICES) {
             if (api.index(device) != 0) throw new IOException("call policy mute readback failed");
         }
@@ -59,9 +59,6 @@ final class CallOutputPolicyMute {
                 if (failure == null) failure = error;
                 else failure.addSuppressed(error);
             }
-        }
-        for (int device : EXTRA_DEVICES) {
-            api.setBestEffort(device, previous[0], previousMuted);
         }
         if (failure != null) throw failure; // retain snapshot for restoration retry
         previous = null;

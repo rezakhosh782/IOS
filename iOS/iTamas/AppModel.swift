@@ -2042,7 +2042,7 @@ final class AppModel: ObservableObject {
                 if ConnectionModePreference.selected() == .bluetooth {
                     self.updateBluetoothConnectionPresentation()
                 } else if self.hasStarted, self.deviceCalls.active == nil { self.restartPolling() }
-                self.refreshVoBLELiveActivity()
+                self.refreshVoBLELiveActivity(force: state == .ready)
             }
             .store(in: &cancellables)
         central.$bluetoothSignalLevel
@@ -2241,14 +2241,26 @@ final class AppModel: ObservableObject {
         backgroundStandby.resumeAfterCall()
     }
 
-    private func refreshVoBLELiveActivity() {
+    private func refreshVoBLELiveActivity(force: Bool = false) {
         Task { [weak self] in
             guard let self else { return }
             // Resolve NOW, not when this task was queued. A captured active
             // record must never overwrite a later hangup or replacement call.
             let call = self.lifecycleRecord(from: self.remoteCall)
                 ?? self.lifecycleRecord(from: self.activeCall)
-            let bluetoothReady = self.voble.state == .ready
+            let bleState = self.voble.state
+            let bluetoothReady = bleState == .ready
+            // On background relaunches (after Recent Apps swipe-away or OS wake), CoreBluetooth
+            // passes through .connecting -> .connected -> .authenticating before .ready (~400ms).
+            // Never flash Dynamic Island / Lock Screen to .offline during those transitional states.
+            if !self.appIsActive, call == nil, !bluetoothReady {
+                switch bleState {
+                case .connecting, .connected, .authenticating, .scanning:
+                    return
+                case .stopped, .bluetoothUnavailable, .failed, .ready:
+                    break
+                }
+            }
             // A BLE state notification may arrive while another transport owns the
             // call. Never relabel an already locked VoWLAN/cloud call as VoBLE.
             let activeTransport: iTamasCallActivityAttributes.ContentState.Transport? = {
@@ -2284,7 +2296,7 @@ final class AppModel: ObservableObject {
                 radio: nil,
                 agent: self.liveActivityAgentSnapshot,
                 appIsActive: self.appIsActive,
-                force: false)
+                force: force)
         }
     }
 
@@ -2306,9 +2318,12 @@ final class AppModel: ObservableObject {
         Task { await contacts.loadIfAuthorized() }
         if IncomingCallPresentationRequest.isPending() { presentCurrentCallInApp() }
         presentManagedCallAfterForegroundTransition()
-        // ActivityKit may have ended the card overnight. Reconcile the display
-        // from device/call state immediately, without waiting for network I/O.
-        refreshVoBLELiveActivity()
+        // Only reconcile Live Activity immediately when launched in foreground; on cold
+        // background wakes, let CoreBluetooth state restoration finish first so Dynamic
+        // Island never flashes offline before the restored peripheral authenticates.
+        if sceneIsActive {
+            refreshVoBLELiveActivity()
+        }
         publishWidgetSnapshot()
         let startPolicy = ConnectionModeRuntimePolicy(mode: ConnectionModePreference.selected())
         if startPolicy.startsBluetooth && !BridgeUserConnection.paused {
