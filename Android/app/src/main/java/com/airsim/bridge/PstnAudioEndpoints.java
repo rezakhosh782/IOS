@@ -216,6 +216,15 @@ final class PstnAudioEndpoints implements AutoCloseable {
             track = trackBuilder.build();
             if (track == null || track.getState() != AudioTrack.STATE_INITIALIZED)
                 throw new IllegalStateException("PSTN uplink initialization failed");
+            if (Build.VERSION.SDK_INT >= 31) {
+                try {
+                    int cap = track.getBufferCapacityInFrames();
+                    if (cap > 0) {
+                        track.setStartThresholdInFrames(Math.min(cap, 160));
+                        track.setBufferSizeInFrames(Math.min(cap, 320));
+                    }
+                } catch (RuntimeException ignored) { }
+            }
             return new PstnAudioEndpoints(
                     record,
                     track,

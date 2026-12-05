@@ -7,6 +7,8 @@ struct SMSConversationTimelineView: UIViewControllerRepresentable {
     let simNames: [String: String]
     let selection: SMSMessageSelection
     let locale: Locale
+    var topExtraInset: CGFloat = 0
+    var bottomExtraInset: CGFloat = 0
     let onBeginSelection: (String) -> Void
     let onToggleSelection: (String) -> Void
     let onBeginTextSelection: () -> Void
@@ -71,6 +73,13 @@ final class SMSConversationTimelineController: UIViewController, UICollectionVie
         collection.backgroundColor = .systemBackground
         collection.alwaysBounceVertical = true
         collection.contentInsetAdjustmentBehavior = .always
+        collection.contentInset = UIEdgeInsets(
+            top: presentation.topExtraInset,
+            left: 0,
+            bottom: presentation.bottomExtraInset,
+            right: 0
+        )
+        collection.verticalScrollIndicatorInsets = collection.contentInset
         collection.keyboardDismissMode = .interactive
         collection.allowsSelection = false
         let reveal = UIPanGestureRecognizer(target: self, action: #selector(revealTimes(_:)))
@@ -134,6 +143,12 @@ final class SMSConversationTimelineController: UIViewController, UICollectionVie
         let old = presentation
         presentation = value
         guard isViewLoaded else { return }
+        let insetsChanged = old.topExtraInset != value.topExtraInset || old.bottomExtraInset != value.bottomExtraInset
+        if insetsChanged {
+            let newInsets = UIEdgeInsets(top: value.topExtraInset, left: 0, bottom: value.bottomExtraInset, right: 0)
+            collection.contentInset = newInsets
+            collection.verticalScrollIndicatorInsets = newInsets
+        }
         let contentChanged = old.messages != value.messages
         let localeChanged = old.locale != value.locale
         let selectionChanged = old.selection != value.selection

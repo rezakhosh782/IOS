@@ -68,6 +68,10 @@ public final class VoBLEPCMBridgeSession implements Closeable {
             socket.connect(endpoint, 3_000);
             socket.setTcpNoDelay(true);
             socket.setKeepAlive(true);
+            try {
+                socket.setSendBufferSize(4096);
+                socket.setReceiveBufferSize(4096);
+            } catch (IOException ignored) { }
             socket.setSoTimeout(5_000);
             return new Duplex() {
                 @Override public InputStream input() throws IOException { return socket.getInputStream(); }

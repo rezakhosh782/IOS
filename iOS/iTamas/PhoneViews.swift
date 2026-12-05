@@ -2291,9 +2291,9 @@ private struct SMSAccountPicker: View {
                 } label: {
                     Image(systemName: "simcard")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.blue)
-                        .padding(7)
-                        .background(Color.blue.opacity(0.10), in: Circle())
+                        .foregroundStyle(.primary)
+                        .frame(width: 36, height: 36)
+                        .smsComposerCircleGlass(interactive: true)
                 }
                 .menuOrder(.fixed)
                 .disabled(slots.count < 2)
@@ -2371,36 +2371,29 @@ struct MessageThreadView: View {
 
     private var conversationHeader: some View {
         let displayName = model.contacts.displayName(for: sender)
-        let showsPhoneSubtitle = displayName != sender && !sender.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let pill = Button { showingProfile = true } label: {
-            HStack(spacing: 10) {
+        let contactButton = Button { showingProfile = true } label: {
+            VStack(spacing: -8) {
                 InitialAvatar(
                     name: displayName,
                     photoData: model.contacts.contact(for: sender)?.photoData,
-                    size: 38
+                    size: 50
                 )
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 4) {
-                        Text(displayName)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    if showsPhoneSubtitle {
-                        Text(sender)
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                .shadow(color: Color.black.opacity(0.14), radius: 5, x: 0, y: 2)
+                .zIndex(0)
+                HStack(spacing: 4) {
+                    Text(displayName)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .smsComposerGlass(interactive: true)
+                .zIndex(1)
             }
-            .padding(.leading, 6)
-            .padding(.trailing, 14)
-            .padding(.vertical, 5)
-            .smsComposerGlass(interactive: true)
         }
         .buttonStyle(.plain)
         .fullScreenCover(isPresented: $showingProfile) {
@@ -2411,26 +2404,12 @@ struct MessageThreadView: View {
         }
         return Group {
             if #available(iOS 26.0, *) {
-                GlassEffectContainer(spacing: 10) { pill }
+                GlassEffectContainer(spacing: 8) { contactButton }
             } else {
-                pill
+                contactButton
             }
         }
-        .padding(.top, 4)
-        .padding(.bottom, 8)
-        .frame(maxWidth: .infinity)
-        .background(
-            LinearGradient(
-                colors: [
-                    Color(uiColor: .systemBackground).opacity(0.68),
-                    Color(uiColor: .systemBackground).opacity(0.24),
-                    Color.clear
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea(edges: .top)
-        )
+        .offset(y: -38)
     }
 
     private var replyBar: some View {
@@ -2442,10 +2421,10 @@ struct MessageThreadView: View {
                 .disabled(UIPasteboard.general.string == nil)
             } label: {
                 Image(systemName: "plus")
-                    .font(.title3)
+                    .font(.system(size: 19, weight: .medium))
                     .foregroundStyle(.primary)
                     .frame(width: 44, height: 44)
-                    .smsComposerGlass(interactive: true)
+                    .smsComposerCircleGlass(interactive: true)
             }
             HStack(alignment: .bottom, spacing: 4) {
                 TextField(dashboardText("Text Message · SMS", "پیامک · SMS"), text: $reply, axis: .vertical)
@@ -2453,9 +2432,9 @@ struct MessageThreadView: View {
                     .focused($composerFocused)
                     .textFieldStyle(.plain)
                     .lineLimit(1...5)
-                    .padding(.leading, 14)
-                    .padding(.trailing, trimmedReply.isEmpty ? 14 : 4)
-                    .padding(.vertical, 8)
+                    .padding(.leading, 16)
+                    .padding(.trailing, trimmedReply.isEmpty ? 16 : 4)
+                    .padding(.vertical, 9)
                     .frame(minHeight: 44)
                 if !trimmedReply.isEmpty {
                     Button(action: sendReply) {
@@ -2484,20 +2463,9 @@ struct MessageThreadView: View {
                 controls
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(
-            LinearGradient(
-                colors: [
-                    Color.clear,
-                    Color(uiColor: .systemBackground).opacity(0.32),
-                    Color(uiColor: .systemBackground).opacity(0.62)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea(edges: .bottom)
-        )
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
+        .padding(.top, 4)
     }
 
     private func sendReply() {
@@ -2510,12 +2478,14 @@ struct MessageThreadView: View {
     var body: some View {
         let _ = presentationLocale
 
-        VStack(spacing: 0) {
+        ZStack {
             SMSConversationTimelineView(
                 messages: messages,
                 simNames: messageSIMNames,
                 selection: selection,
                 locale: dateLocale,
+                topExtraInset: 44,
+                bottomExtraInset: 68,
                 onBeginSelection: { id in
                     composerFocused = false
                     selection.begin(with: id)
@@ -2523,10 +2493,12 @@ struct MessageThreadView: View {
                 onToggleSelection: { selection.toggle($0) },
                 onBeginTextSelection: { composerFocused = false }
             )
+            .ignoresSafeArea(.container, edges: [.top, .bottom])
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemBackground))
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .overlay(alignment: .top) { conversationHeader }
+        .overlay(alignment: .bottom) {
             if selection.isSelecting { selectionBar } else { replyBar }
         }
         .onChange(of: messages) { selection.reconcile(with: $0); acknowledgeVisibleMessages() }
@@ -2535,7 +2507,7 @@ struct MessageThreadView: View {
         .onChange(of: sender) { _ in acknowledgeVisibleMessages() }
         .onChange(of: scenePhase) { _ in acknowledgeVisibleMessages() }
         .onChange(of: model.inAppPresentedCall?.id) { _ in acknowledgeVisibleMessages() }
-        .safeAreaInset(edge: .top, spacing: 0) { conversationHeader }
+        .toolbarBackground(.hidden, for: .navigationBar)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -3202,6 +3174,27 @@ struct ContactsView: View {
 
 private extension View {
     /// iOS 26 uses native interactive Liquid Glass; iOS 16–18 uses translucent ultraThinMaterial glass with a specular rim.
+    @ViewBuilder
+    func smsComposerCircleGlass(interactive: Bool = false) -> some View {
+        if #available(iOS 26.0, *) {
+            glassEffect(interactive ? .regular.interactive() : .regular, in: Circle())
+        } else {
+            background(.ultraThinMaterial, in: Circle())
+                .overlay(
+                    Circle()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.35), Color.primary.opacity(0.10)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                )
+                .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 3)
+        }
+    }
+
     @ViewBuilder
     func smsComposerGlass(interactive: Bool = false) -> some View {
         if #available(iOS 26.0, *) {

@@ -730,10 +730,21 @@ public final class PhoneAudioBridge {
         boolean routeWarningEmitted = false;
         int observedRouteID = -1;
         int observedRouteType = -1;
+        int uplinkFrameCounter = 0;
         try {
             client.setSoTimeout(250);
             InputStream input = client.getInputStream();
             while (running.get()) {
+                // Real-time uplink backlog guard: if startup stall or clock drift queued >40ms
+                // in the loopback TCP socket, drop oldest whole frames so voice stays instant.
+                int available = input.available();
+                if (available >= BridgeProtocol.FRAME_BYTES * 3) {
+                    int excessFrames = (available / BridgeProtocol.FRAME_BYTES) - 1;
+                    for (int s = 0; s < excessFrames && running.get(); s++) {
+                        int skipped = readFrame(input, frame);
+                        if (skipped < 0) return;
+                    }
+                }
                 int count;
                 try {
                     count = readFrame(input, frame);
@@ -750,6 +761,8 @@ public final class PhoneAudioBridge {
                 if (count < 0) {
                     return;
                 }
+                uplinkFrameCounter++;
+                boolean checkRoute = strictTelephony || uplinkFrameCounter <= 5 || (uplinkFrameCounter % 25 == 0);
                 AudioDeviceInfo beforeWrite = strictTelephony ? track.getRoutedDevice() : null;
                 if (beforeWrite != null && beforeWrite.getType() != AudioDeviceInfo.TYPE_TELEPHONY)
                     throw new IOException("playback is not routed to Telephony Tx");
@@ -759,6 +772,7 @@ public final class PhoneAudioBridge {
                 if (firstPlaybackAt == 0) {
                     firstPlaybackAt = SystemClock.elapsedRealtime();
                 }
+                if (!checkRoute) continue;
                 AudioDeviceInfo routed = track.getRoutedDevice();
                 int routedID = routed == null ? -1 : routed.getId();
                 int routedType = routed == null ? -1 : routed.getType();

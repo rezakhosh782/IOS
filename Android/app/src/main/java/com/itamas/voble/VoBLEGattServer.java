@@ -611,8 +611,10 @@ public final class VoBLEGattServer implements AutoCloseable {
                     // callback after reconnecting an existing iPhone.
                     if (value.length > 20) negotiatedMtus.merge(id,
                             Math.min(517, value.length + 3), Math::max);
-                    com.itamas.BridgeLog.info("voble_gatt_write bytes="
-                            + (value == null ? 0 : value.length));
+                    if (!AUDIO_UPLINK_UUID.equals(characteristic.getUuid())) {
+                        com.itamas.BridgeLog.info("voble_gatt_write bytes="
+                                + (value == null ? 0 : value.length));
+                    }
                     if (PAIRING_UUID.equals(characteristic.getUuid())) acceptMessage(
                             id, value, VoBLEProtocol.MESSAGE_PAIRING);
                     else if (CONTROL_RX_UUID.equals(characteristic.getUuid())) {
