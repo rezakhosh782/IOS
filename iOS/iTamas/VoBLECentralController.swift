@@ -813,15 +813,19 @@ final class VoBLECentralController: NSObject, ObservableObject, VoBLECentralCont
         if !forceReconnect, !restored, Date() < connectCooldownUntil {
             let wait = connectCooldownUntil.timeIntervalSinceNow
             if wait > 0.05 {
-                deferredConnectTask?.cancel()
-                deferredConnectTask = Task { @MainActor [weak self, weak value] in
-                    try? await Task.sleep(for: .seconds(wait))
-                    guard !Task.isCancelled, let self, let value, self.enabled else { return }
-                    self.deferredConnectTask = nil
-                    if self.peripheral == nil {
-                        self.connect(value, restored: false, forceReconnect: true)
+                // Keep any existing cooldown timer running instead of resetting it on every ad,
+                // and release the hub's handshake lock so discovery is never wedged.
+                if deferredConnectTask == nil {
+                    deferredConnectTask = Task { @MainActor [weak self, weak value] in
+                        try? await Task.sleep(for: .seconds(wait))
+                        guard !Task.isCancelled, let self, let value, self.enabled else { return }
+                        self.deferredConnectTask = nil
+                        if self.peripheral == nil {
+                            self.connect(value, restored: false, forceReconnect: true)
+                        }
                     }
                 }
+                onHandshakeSettled?()
                 return
             }
         }
@@ -1459,12 +1463,17 @@ extension VoBLECentralController: @preconcurrency CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         // Restoration can arrive before the manager finishes leaving .unknown.
         if central.state == .unknown || central.state == .resetting { return }
+        deferredConnectTask?.cancel(); deferredConnectTask = nil
+        consecutiveEncryptionFailures = 0
+        connectCooldownUntil = .distantPast
         if central.state != .poweredOn {
             cancellationObservationTask?.cancel(); cancellationObservationTask = nil
             reconnectBarrier = VoBLEReconnectBarrier()
             queuedPeer = nil
             if peripheral != nil { failPending(with: VoBLECentralError.disconnected); onDisconnected?() }
             resetConnection()
+        } else if peripheral == nil {
+            reconnectBarrier = VoBLEReconnectBarrier()
         }
         guard enabled else { return }
         central.state == .poweredOn ? restoreOrScan() : apply(.bluetoothUnavailable)
@@ -1597,8 +1606,19 @@ extension VoBLECentralController: @preconcurrency CBCentralManagerDelegate {
     private func handleDisconnect(peripheral: CBPeripheral, error: Error?, isReconnecting: Bool) {
         if reconnectBarrier.finish(peripheral.identifier) { continueAfterCancellation(); return }
         guard self.peripheral === peripheral else { return }
+        let wasConnecting = state == .connecting
         let localCancel = localCancelRequested
         localCancelRequested = false
+        if wasConnecting && !isReconnecting && !localCancel {
+            // Immediate disconnect before didConnect (e.g. after CBError 14 stale bond):
+            // back off briefly and disable OS auto-reconnect on the next attempt to stop tight loops.
+            consecutiveEncryptionFailures = min(4, consecutiveEncryptionFailures + 1)
+            let backoff: TimeInterval = consecutiveEncryptionFailures == 1 ? 1.0
+                : (consecutiveEncryptionFailures == 2 ? 2.0
+                : (consecutiveEncryptionFailures == 3 ? 3.5 : 5.0))
+            connectCooldownUntil = Date().addingTimeInterval(backoff)
+            radio.cancel(peripheralID: peripheral.identifier)
+        }
         traceConnectionEvent(
             phase: "disconnected",
             title: "VoBLE connection disconnected",

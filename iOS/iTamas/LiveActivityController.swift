@@ -628,24 +628,24 @@ final class LiveActivityController {
                             || ((selected.state.cellularSIMs?.isEmpty ?? true) && !(request.state.cellularSIMs?.isEmpty ?? true))
                         let criticalChange = phaseChanged
                             || hydratingMissingMetrics
+                            || selected.state.agentBatteryCharging != request.state.agentBatteryCharging
                             || selected.state.missedCallCount != request.state.missedCallCount
                             || selected.state.latestSMSName != request.state.latestSMSName
                             || selected.state.lastEvent != request.state.lastEvent
                             || selected.state.agentPage != request.state.agentPage
                         let meaningfulMetricChange =
                             selected.state.agentBatteryPercent != request.state.agentBatteryPercent
-                            || selected.state.agentBatteryCharging != request.state.agentBatteryCharging
                             || selected.state.bluetoothSignalLevel != request.state.bluetoothSignalLevel
                             || selected.state.cellLevels != request.state.cellLevels
                             || selected.state.cellularSIMs?.map(\.mode) != request.state.cellularSIMs?.map(\.mode)
                         if !request.appIsActive && !criticalChange && !meaningfulMetricChange {
                             continue
                         }
-                        // Instant (0s) for online/offline/SMS/missed-call/initial-hydration;
-                        // 4s (foreground) / 6s (background) coalescing for battery/signal metrics,
-                        // ALWAYS flushing deferred updates via UIBackgroundTask (never dropping real changes).
+                        // Instant (0s) for online/offline/charging/SMS/missed-call/initial-hydration;
+                        // crisp 1.0s (foreground) / 1.5s (background) coalescing for battery/signal metrics,
+                        // ALWAYS flushing deferred updates via UIBackgroundTask.
                         let minInterval: TimeInterval = criticalChange ? 0.0
-                            : (meaningfulMetricChange ? (request.appIsActive ? 4.0 : 6.0) : 8.0)
+                            : (meaningfulMetricChange ? (request.appIsActive ? 1.0 : 1.5) : 4.0)
                         if minInterval > 0 && elapsed < minInterval {
                             let wait = minInterval - elapsed
                             deferredSyncTask?.cancel()

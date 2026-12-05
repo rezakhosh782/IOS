@@ -910,7 +910,7 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
     private void triggerInstantMetricsPush() {
         if (destroyed) return;
         if (!instantMetricsPending.compareAndSet(false, true)) return;
-        mainHandler.postDelayed(debouncedMetricsPush, 800L);
+        mainHandler.postDelayed(debouncedMetricsPush, 250L);
     }
 
     private void registerInstantMetricsObservers() {

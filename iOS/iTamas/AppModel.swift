@@ -2041,6 +2041,7 @@ final class AppModel: ObservableObject {
                     Task {
                         self.rememberVerifiedDevices()
                         await central.refreshDeviceInformation()
+                        self.refreshVoBLELiveActivity(force: true)
                         await self.flushSeen()
                     }
                 } else if state == .scanning || state == .stopped || state == .bluetoothUnavailable
@@ -2257,11 +2258,10 @@ final class AppModel: ObservableObject {
             } else if !allowGraceBypass {
                 switch bleState {
                 case .connecting, .connected, .authenticating, .scanning:
-                    // Give brief background relaunches / transient reconnects a short grace window
-                    // (1.8s background, 1.2s foreground) so they never flicker, then reliably mark
-                    // Dynamic Island & Lock Screen offline if the link stays disconnected.
+                    // Keep grace window tight (0.4s foreground, 0.8s background) so Dynamic Island
+                    // shows disconnects promptly without flickering during instant reconnects.
                     if self.bleOfflineLiveActivityTask == nil {
-                        let graceSeconds: Double = self.appIsActive ? 1.2 : 1.8
+                        let graceSeconds: Double = self.appIsActive ? 0.4 : 0.8
                         if !self.appIsActive {
                             self.vobleHub.radio.extendBackgroundWake(seconds: graceSeconds + 3.5)
                         }

@@ -722,7 +722,10 @@ private struct AdaptiveMessagesView: View {
                 showingConversation = false
             }
         }
-        .onAppear { compactColumn = showingConversation ? .detail : .sidebar }
+        .onAppear {
+            let target: NavigationSplitViewColumn = showingConversation ? .detail : .sidebar
+            if compactColumn != target { compactColumn = target }
+        }
     }
 }
 

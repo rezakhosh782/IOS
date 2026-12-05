@@ -1851,7 +1851,7 @@ struct MessagesView: View {
     var body: some View {
         let _ = presentationLocale
 
-        Group {
+        ZStack(alignment: .bottom) {
             // Outside explicit deletion mode, row taps belong to navigation, not selection.
             List(selection: state.editMode.isEditing ? $state.selectedConversations : nil) {
                 if conversations.isEmpty {
@@ -1951,28 +1951,7 @@ struct MessagesView: View {
                 }
             }
             .listStyle(.plain)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                HStack(spacing: 10) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                        TextField(L10n.t("Search"), text: $state.searchText)
-                            .textFieldStyle(.plain)
-                    }
-                    .padding(.horizontal, 15)
-                    .frame(height: 48)
-                    .phoneGlassSurface(cornerRadius: 24)
-                    Button { state.showingComposer = true } label: {
-                        Image(systemName: "square.and.pencil")
-                            .font(.title3)
-                            .frame(width: 48, height: 48)
-                            .phoneGlassSurface(cornerRadius: 24, interactive: true)
-                    }
-                    .accessibilityLabel(L10n.t("New Message"))
-                    .accessibilityIdentifier("sms-compose")
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 18)
-            }
+            .messagesBottomScrollClearance(82)
             .onChange(of: state.searchText) { _ in state.selectedConversations = [] }
             .environment(\.editMode, $state.editMode)
             .scrollContentBackground(.hidden)
@@ -2010,6 +1989,48 @@ struct MessagesView: View {
             } message: {
                 Text(L10n.t("Delete only the selected record on this iPhone, not Android SMS. Newly received text messages are unaffected."))
             }
+
+            messagesSearchAndComposeBar
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
+                .transaction { $0.animation = nil }
+        }
+    }
+
+    @ViewBuilder
+    private var messagesSearchAndComposeBar: some View {
+        let bar = HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField(L10n.t("Search"), text: $state.searchText)
+                    .textFieldStyle(.plain)
+                if !state.searchText.isEmpty {
+                    Button {
+                        state.searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 15)
+            .frame(height: 48)
+            .phoneGlassSurface(cornerRadius: 24, interactive: true)
+            Button { state.showingComposer = true } label: {
+                Image(systemName: "square.and.pencil")
+                    .font(.title3)
+                    .frame(width: 48, height: 48)
+                    .phoneGlassSurface(cornerRadius: 24, interactive: true)
+            }
+            .accessibilityLabel(L10n.t("New Message"))
+            .accessibilityIdentifier("sms-compose")
+        }
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 10) { bar }
+        } else {
+            bar
         }
     }
 
@@ -2349,26 +2370,71 @@ struct MessageThreadView: View {
     }
 
     private var conversationHeader: some View {
-        Button { showingProfile = true } label: {
-            VStack(spacing: -2) {
-                InitialAvatar(name: model.contacts.displayName(for: sender), photoData: model.contacts.contact(for: sender)?.photoData, size: 54)
-                HStack(spacing: 4) {
-                    Text(model.contacts.displayName(for: sender)).font(.subheadline.bold()).lineLimit(1)
-                    Image(systemName: "chevron.right").font(.caption2)
-                }.padding(.horizontal, 12).padding(.vertical, 6).smsComposerGlass()
+        let displayName = model.contacts.displayName(for: sender)
+        let showsPhoneSubtitle = displayName != sender && !sender.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let pill = Button { showingProfile = true } label: {
+            HStack(spacing: 10) {
+                InitialAvatar(
+                    name: displayName,
+                    photoData: model.contacts.contact(for: sender)?.photoData,
+                    size: 38
+                )
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 4) {
+                        Text(displayName)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    if showsPhoneSubtitle {
+                        Text(sender)
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
             }
-        }.buttonStyle(.plain)
+            .padding(.leading, 6)
+            .padding(.trailing, 14)
+            .padding(.vertical, 5)
+            .smsComposerGlass(interactive: true)
+        }
+        .buttonStyle(.plain)
         .fullScreenCover(isPresented: $showingProfile) {
             MessageContactProfile(sender: sender) {
                 showingProfile = false
             }
             .environmentObject(model)
         }
+        return Group {
+            if #available(iOS 26.0, *) {
+                GlassEffectContainer(spacing: 10) { pill }
+            } else {
+                pill
+            }
+        }
+        .padding(.top, 4)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(uiColor: .systemBackground).opacity(0.68),
+                    Color(uiColor: .systemBackground).opacity(0.24),
+                    Color.clear
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea(edges: .top)
+        )
     }
 
     private var replyBar: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .bottom, spacing: 10) {
+        let controls = HStack(alignment: .bottom, spacing: 10) {
             Menu {
                 Button(L10n.t("Paste"), systemImage: "doc.on.clipboard") {
                     if let text = UIPasteboard.general.string { reply += text }
@@ -2377,42 +2443,61 @@ struct MessageThreadView: View {
             } label: {
                 Image(systemName: "plus")
                     .font(.title3)
+                    .foregroundStyle(.primary)
                     .frame(width: 44, height: 44)
-                    .smsComposerGlass()
+                    .smsComposerGlass(interactive: true)
             }
             HStack(alignment: .bottom, spacing: 4) {
                 TextField(dashboardText("Text Message · SMS", "پیامک · SMS"), text: $reply, axis: .vertical)
-                .accessibilityIdentifier("sms.reply")
-                .focused($composerFocused)
-                .textFieldStyle(.plain)
-                .lineLimit(1...5)
-                .padding(.leading, 14)
-                .padding(.vertical, 8)
-                .frame(minHeight: 44)
+                    .accessibilityIdentifier("sms.reply")
+                    .focused($composerFocused)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...5)
+                    .padding(.leading, 14)
+                    .padding(.trailing, trimmedReply.isEmpty ? 14 : 4)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: 44)
                 if !trimmedReply.isEmpty {
-                Button(action: sendReply) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .background(Color(red: 0.17, green: 0.81, blue: 0.36), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .disabled(trimmedReply.isEmpty)
-                .opacity(trimmedReply.isEmpty ? 0.45 : 1)
-                .accessibilityLabel(L10n.t("Send"))
-                .padding(.trailing, 5)
-                .padding(.bottom, 5)
-                .transition(.scale.combined(with: .opacity))
+                    Button(action: sendReply) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Color(red: 0.17, green: 0.81, blue: 0.36), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(trimmedReply.isEmpty)
+                    .opacity(trimmedReply.isEmpty ? 0.45 : 1)
+                    .accessibilityLabel(L10n.t("Send"))
+                    .padding(.trailing, 5)
+                    .padding(.bottom, 5)
+                    .transition(.scale.combined(with: .opacity))
                 }
             }
             .animation(.spring(response: 0.28, dampingFraction: 0.78), value: trimmedReply.isEmpty)
-            .smsComposerGlass()
+            .smsComposerGlass(interactive: true)
+        }
+        return Group {
+            if #available(iOS 26.0, *) {
+                GlassEffectContainer(spacing: 10) { controls }
+            } else {
+                controls
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color.clear)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color.clear,
+                    Color(uiColor: .systemBackground).opacity(0.32),
+                    Color(uiColor: .systemBackground).opacity(0.62)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea(edges: .bottom)
+        )
     }
 
     private func sendReply() {
@@ -2450,7 +2535,7 @@ struct MessageThreadView: View {
         .onChange(of: sender) { _ in acknowledgeVisibleMessages() }
         .onChange(of: scenePhase) { _ in acknowledgeVisibleMessages() }
         .onChange(of: model.inAppPresentedCall?.id) { _ in acknowledgeVisibleMessages() }
-        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 38).overlay(alignment: .bottom) { conversationHeader } }
+        .safeAreaInset(edge: .top, spacing: 0) { conversationHeader }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -3116,19 +3201,36 @@ struct ContactsView: View {
 }
 
 private extension View {
-    /// iOS 26 text message input box uses native Liquid Glass; the old system falls back to fill the system with color.
+    /// iOS 26 uses native interactive Liquid Glass; iOS 16–18 uses translucent ultraThinMaterial glass with a specular rim.
     @ViewBuilder
-    func smsComposerGlass() -> some View {
+    func smsComposerGlass(interactive: Bool = false) -> some View {
         if #available(iOS 26.0, *) {
-            glassEffect(.regular, in: Capsule(style: .continuous))
+            glassEffect(interactive ? .regular.interactive() : .regular, in: Capsule(style: .continuous))
         } else {
-            background(
-                Capsule(style: .continuous).fill(Color(uiColor: .secondarySystemBackground))
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(Color(uiColor: .separator).opacity(0.45), lineWidth: 0.5)
-            )
+            background(.ultraThinMaterial, in: Capsule(style: .continuous))
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.35), Color.primary.opacity(0.10)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                )
+                .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 3)
+        }
+    }
+
+    @ViewBuilder
+    func messagesBottomScrollClearance(_ points: CGFloat) -> some View {
+        if #available(iOS 17.0, *) {
+            contentMargins(.bottom, points, for: .scrollContent)
+        } else {
+            safeAreaInset(edge: .bottom, spacing: 0) {
+                Color.clear.frame(height: points)
+            }
         }
     }
 

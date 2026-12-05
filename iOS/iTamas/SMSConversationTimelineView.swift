@@ -70,6 +70,7 @@ final class SMSConversationTimelineController: UIViewController, UICollectionVie
         collection = UICollectionView(frame: .zero, collectionViewLayout: layout)
         collection.backgroundColor = .systemBackground
         collection.alwaysBounceVertical = true
+        collection.contentInsetAdjustmentBehavior = .always
         collection.keyboardDismissMode = .interactive
         collection.allowsSelection = false
         let reveal = UIPanGestureRecognizer(target: self, action: #selector(revealTimes(_:)))
@@ -81,11 +82,13 @@ final class SMSConversationTimelineController: UIViewController, UICollectionVie
         collection.register(SMSConversationCell.self, forCellWithReuseIdentifier: "message")
         collection.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(collection)
+        // Pin edge-to-edge so scrolled bubbles pass behind the Liquid Glass header & composer bar
+        // while adjustedContentInset keeps resting messages cleanly inside the safe area.
         NSLayoutConstraint.activate([
-            collection.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            collection.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-            collection.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            collection.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+            collection.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collection.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collection.topAnchor.constraint(equalTo: view.topAnchor),
+            collection.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
         let tap = UITapGestureRecognizer(target: self, action: #selector(tappedElsewhere(_:)))
         tap.cancelsTouchesInView = false
