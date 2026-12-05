@@ -696,35 +696,42 @@ private struct AdaptiveMessagesView: View {
     var body: some View {
         let _ = presentationLocale
 
-        NavigationSplitView(preferredCompactColumn: $compactColumn) {
-            MessagesView(pendingRecipient: $pendingRecipient, state: $state,
-                         openConversation: openConversation)
-                .navigationTitle(L10n.t("Messages"))
-                .navigationBarTitleDisplayMode(.large)
-                .toolbar { SMSConversationListToolbar(state: $state) }
-                .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 400)
-        } detail: {
-            if let sender, showingConversation {
-                MessageThreadView(sender: sender)
-                    .id(sender)
-            } else {
-                ContentUnavailableView(L10n.t("Select a Conversation"), systemImage: "message",
-                    description: Text(L10n.t("Select a conversation on the left, or create a new message.")))
+        if horizontalSizeClass == .regular {
+            NavigationSplitView(preferredCompactColumn: $compactColumn) {
+                MessagesView(pendingRecipient: $pendingRecipient, state: $state,
+                             openConversation: openConversation)
+                    .navigationTitle(L10n.t("Messages"))
+                    .navigationBarTitleDisplayMode(.large)
+                    .toolbar { SMSConversationListToolbar(state: $state) }
+                    .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 400)
+            } detail: {
+                if let sender, showingConversation {
+                    MessageThreadView(sender: sender)
+                        .id(sender)
+                } else {
+                    ContentUnavailableView(L10n.t("Select a Conversation"), systemImage: "message",
+                        description: Text(L10n.t("Select a conversation on the left, or create a new message.")))
+                }
             }
-        }
-        .navigationSplitViewStyle(.balanced)
-        .toolbar(horizontalSizeClass == .compact && showingConversation ? .hidden : .automatic, for: .tabBar)
-        .onChange(of: showingConversation) { _, showing in
-            compactColumn = showing ? .detail : .sidebar
-        }
-        .onChange(of: compactColumn) { _, column in
-            if horizontalSizeClass == .compact && column == .sidebar {
-                showingConversation = false
+            .navigationSplitViewStyle(.balanced)
+        } else {
+            // Native NavigationStack on iPhone avoids NavigationSplitView-inside-TabView
+            // two-pass safe-area collapse jumps on both the Messages search bar and Chat composer.
+            NavigationStack {
+                MessagesView(pendingRecipient: $pendingRecipient, state: $state,
+                             openConversation: openConversation)
+                    .navigationTitle(L10n.t("Messages"))
+                    .navigationBarTitleDisplayMode(.large)
+                    .toolbar { SMSConversationListToolbar(state: $state) }
+                    .toolbar(.visible, for: .tabBar)
+                    .navigationDestination(isPresented: $showingConversation) {
+                        if let sender {
+                            MessageThreadView(sender: sender)
+                                .id(sender)
+                                .toolbar(.hidden, for: .tabBar)
+                        }
+                    }
             }
-        }
-        .onAppear {
-            let target: NavigationSplitViewColumn = showingConversation ? .detail : .sidebar
-            if compactColumn != target { compactColumn = target }
         }
     }
 }

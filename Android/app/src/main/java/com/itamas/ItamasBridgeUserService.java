@@ -53,7 +53,7 @@ public final class ItamasBridgeUserService extends Binder {
     private volatile LocalOutputMuteController outputMute;
     private volatile String outputStrategy = "vowlan";
     private volatile CallOutputPolicyMute callOutputPolicyMute;
-    static final int SERVICE_REVISION = 19;
+    static final int SERVICE_REVISION = 20;
     private static final int DEVICE_OUT_WIRED_HEADSET = 0x4;
     private static final int DEVICE_OUT_WIRED_HEADPHONE = 0x8;
     private static final String VIRTUAL_HEADPHONE_NAME = "iTamas";

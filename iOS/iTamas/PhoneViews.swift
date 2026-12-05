@@ -1812,6 +1812,7 @@ struct MessagesView: View {
     @Binding var pendingRecipient: String?
     @Binding var state: SMSConversationListState
     @AppStorage(UnknownSendersPreference.filterKey) private var filterUnknownSenders = false
+    @State private var sentComposerRecipient: String?
     let openConversation: (String) -> Void
 
     private var conversations: [(sender: String, messages: [SMSMessage])] {
@@ -1962,13 +1963,24 @@ struct MessagesView: View {
             .task {
                 await model.loadMessagesFromAgent(silently: true)
             }
+            .onAppear {
+                if pendingRecipient != nil { state.showingComposer = true }
+            }
             .onChange(of: pendingRecipient) { recipient in
                 if recipient != nil { state.showingComposer = true }
             }
-            .sheet(isPresented: $state.showingComposer, onDismiss: { pendingRecipient = nil }) {
-                MessageComposer(initialRecipient: pendingRecipient ?? "")
-                    .presentationDetents([.large])
-                    .presentationDragIndicator(.visible)
+            .sheet(isPresented: $state.showingComposer, onDismiss: {
+                pendingRecipient = nil
+                if let recipient = sentComposerRecipient {
+                    sentComposerRecipient = nil
+                    openConversation(recipient)
+                }
+            }) {
+                MessageComposer(initialRecipient: pendingRecipient ?? "") { sentTo in
+                    sentComposerRecipient = sentTo
+                }
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
             }
             .confirmationDialog(L10n.t("Clear all SMS"), isPresented: $state.showingClearConfirmation, titleVisibility: .visible) {
                 Button(L10n.t("Delete"), role: .destructive) {
@@ -2410,6 +2422,7 @@ struct MessageThreadView: View {
             }
         }
         .offset(y: -38)
+        .transaction { $0.animation = nil }
     }
 
     private var replyBar: some View {
@@ -2507,6 +2520,7 @@ struct MessageThreadView: View {
         .onChange(of: sender) { _ in acknowledgeVisibleMessages() }
         .onChange(of: scenePhase) { _ in acknowledgeVisibleMessages() }
         .onChange(of: model.inAppPresentedCall?.id) { _ in acknowledgeVisibleMessages() }
+        .toolbar(.hidden, for: .tabBar)
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -2672,8 +2686,12 @@ private struct MessageComposer: View {
     @State private var sending = false
     @State private var showingContacts = false
     @FocusState private var recipientFocused: Bool
+    let onSent: (String) -> Void
 
-    init(initialRecipient: String) { _recipient = State(initialValue: initialRecipient) }
+    init(initialRecipient: String, onSent: @escaping (String) -> Void = { _ in }) {
+        _recipient = State(initialValue: initialRecipient)
+        self.onSent = onSent
+    }
 
     private var matchedContact: ContactStore.Contact? {
         model.contacts.contact(for: recipient)
@@ -2836,9 +2854,19 @@ private struct MessageComposer: View {
 
     private func sendNow() {
         guard canSend else { return }
+        let sanitized = DialPadPasteSanitizer.sanitize(recipient)
+        let target = sanitized.isEmpty ? recipient.trimmingCharacters(in: .whitespacesAndNewlines) : sanitized
+        let messageBody = content
         sending = true
         Task {
-            if await model.sendSMS(to: recipient, content: content) { dismiss() }
+            if await model.sendSMS(to: target, content: messageBody) {
+                let targetKey = SMSConversationPresentation.conversationKey(target)
+                let threadSender = model.messages.last(where: {
+                    SMSConversationPresentation.conversationKey($0.sender) == targetKey
+                })?.sender ?? target
+                onSent(threadSender)
+                dismiss()
+            }
             sending = false
         }
     }

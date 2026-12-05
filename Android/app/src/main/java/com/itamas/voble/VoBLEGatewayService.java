@@ -437,6 +437,12 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                 }
                 if (!channel.authenticate(deviceId, epoch)) throw new SecurityException("VoBLE connection was retired or owned by another central");
                 peerIdentities.put(deviceId, identity);
+                // Clear any stale pre-reconnect sessionId/MAC so the reconnected peer's first
+                // control envelope cleanly rebinds session (preventing dropped async responses).
+                SessionContext priorSession = session;
+                if (priorSession != null && !calls.ownsCall(priorSession.callId, priorSession.generation)) {
+                    session = null;
+                }
                 com.itamas.BridgeConnectionState.bluetoothName(request.optString("iphone_device_name", ""));
                 diagnostics = new VoBLEDiagnostics.Snapshot(
                         RuntimeMode.agentLabel(this), true, false, "G.711-mu/8000/mono",
@@ -501,16 +507,26 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
             BridgeLog.info("voble_control_received command=" + action
                     + " generation=" + envelope.generation()
                     + " request_id=" + com.itamas.DebugRedactor.safeIdentifier(requestId));
-            // Reading fresh metadata or sending SMS must not replace an active
-            // call's ID/generation.
-            if ((!"device_info".equals(action) && !"device_metrics".equals(action) && !"sms_send".equals(action)
-                    && !"airplane_set".equals(action) && !"network_set".equals(action)
-                    && !"apn".equals(action) && !"data_sim".equals(action)
-                    && !"hotspot_set".equals(action) && !"mobile_data_set".equals(action) && !"hotspot_config_get".equals(action) && !"hotspot_config_set".equals(action)
-                    && !"record_seen".equals(action) && !"local_mode_status".equals(action) && !"local_mode_set".equals(action)
-                    && !"history_begin".equals(action) && !"history_chunk".equals(action) && !"history_end".equals(action)) || session == null) {
+            // Always bind session to the live authenticated peer's deviceId and sessionId
+            // (which rotate on every BLE reconnect), while preserving any active call's
+            // callId/generation on non-call actions.
+            boolean nonCallAction = "device_info".equals(action) || "device_metrics".equals(action)
+                    || "sms_send".equals(action) || "airplane_set".equals(action)
+                    || "network_set".equals(action) || "apn".equals(action) || "data_sim".equals(action)
+                    || "hotspot_set".equals(action) || "mobile_data_set".equals(action)
+                    || "hotspot_config_get".equals(action) || "hotspot_config_set".equals(action)
+                    || "record_seen".equals(action) || "local_mode_status".equals(action)
+                    || "local_mode_set".equals(action) || "history_begin".equals(action)
+                    || "history_chunk".equals(action) || "history_end".equals(action)
+                    || "ussd".equals(action);
+            SessionContext previousSession = session;
+            if (!nonCallAction || previousSession == null) {
                 session = new SessionContext(deviceId, envelope.sessionId(),
                         envelope.callId(), envelope.generation());
+            } else if (!previousSession.deviceId.equals(deviceId)
+                    || !Arrays.equals(previousSession.sessionId, envelope.sessionId())) {
+                session = new SessionContext(deviceId, envelope.sessionId(),
+                        previousSession.callId, previousSession.generation);
             }
             VoBLECallController.Request request = new VoBLECallController.Request(
                     requestId, action, envelope.callId(), body.optString("number", ""),
@@ -570,7 +586,12 @@ public final class VoBLEGatewayService extends Service implements VoBLEGattServe
                             SessionContext current = session;
                             if (destroyed || !channel.isReady(deviceId) || current == null
                                     || !current.deviceId.equals(deviceId)
-                                    || !Arrays.equals(current.sessionId, envelope.sessionId())) return;
+                                    || !Arrays.equals(current.sessionId, envelope.sessionId())) {
+                                BridgeLog.info("voble_network_response_skipped command=" + action
+                                        + " ready=" + channel.isReady(deviceId)
+                                        + " session_present=" + (current != null));
+                                return;
+                            }
                             try {
                                 sendControl(deviceId, envelope.sessionId(), envelope.callId(), envelope.generation(),
                                         "response", new JSONObject().put("request_id", requestId)
